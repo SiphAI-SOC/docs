@@ -1,242 +1,280 @@
-## MCP Sunucu Mimarisi (Pseudo-Code)
-
-```
-MCP Server
-├── main.py (entry point)
-├── mcp_server/
+```tree
+project_root/
+├── core/                          # Çekirdek modüller (bağımsız)
 │   ├── __init__.py
-│   ├── server.py (MCP protocol handler)
-│   ├── tools/ (MCP tool definitions)
-│   │   ├── elasticsearch/
-│   │   │   ├── alerts.py
-│   │   │   ├── cases.py
-│   │   │   ├── enrichment.py
-│   │   │   └── health.py
-│   │   └── external/
-│   │       ├── abuseipdb.py
-│   │       ├── virustotal.py
-│   │       └── graynoise.py (opsiyonel)
-│   ├── services/ (business logic)
+│   ├── models/                    # Veri modelleri (Pydantic)
+│   │   ├── __init__.py
+│   │   ├── alert.py
+│   │   ├── case.py
+│   │   └── enrichment.py
+│   ├── services/                  # İş servisleri
+│   │   ├── __init__.py
 │   │   ├── elasticsearch_client.py
 │   │   ├── external_clients.py
-│   │   └── aggregator.py (sonuçları birleştirir)
-│   └── models/ (Pydantic schemas)
-│       ├── alert.py
-│       ├── case.py
-│       └── enrichment.py
-└── config/
-    ├── settings.py (API keys, URLs, timeouts)
-    └── rate_limiter.py
+│   │   ├── aggregator.py
+│   │   └── cache_manager.py
+│   ├── config/                    # Konfigürasyon
+│   │   ├── __init__.py
+│   │   ├── settings.py
+│   │   └── rate_limiter.py
+│   └── interfaces/                # Interface tanımları
+│       ├── __init__.py
+│       ├── alert_provider.py
+│       ├── enrichment_provider.py
+│       └── case_provider.py
+│
+├── mcp_adapter/                   # MCP adaptörü
+│   ├── __init__.py
+│   ├── server.py                  # MCP sunucu implementasyonu
+│   ├── tool_definitions.py        # MCP tool tanımları
+│   ├── converters.py              # Model dönüştürücüler
+│   └── handlers/                  # MCP handler'ları
+│       ├── __init__.py
+│       ├── alert_handlers.py
+│       ├── case_handlers.py
+│       └── enrichment_handlers.py
+│
+├── rest_api/                      # REST API adaptörü
+│   ├── __init__.py
+│   ├── app.py                     # FastAPI/Flask uygulaması
+│   ├── routers/                   # API route'ları
+│   │   ├── __init__.py
+│   │   ├── alerts.py
+│   │   ├── cases.py
+│   │   └── enrichment.py
+│   ├── schemas/                   # API request/response şemaları
+│   │   ├── __init__.py
+│   │   └── api_schemas.py
+│   └── dependencies.py            # Dependency injection
+│
+├── cli_tool/                      # CLI aracı (opsiyonel)
+│   ├── __init__.py
+│   └── main.py
+│
+├── tests/                         # Testler
+│   ├── unit/
+│   │   ├── core/
+│   │   ├── mcp_adapter/
+│   │   └── rest_api/
+│   └── integration/
+│
+├── scripts/                       # Yardımcı scriptler
+│   ├── setup_mcp.py
+│   ├── setup_rest_api.py
+│   └── migrate_data.py
+│
+├── requirements/
+│   ├── core.txt
+│   ├── mcp.txt
+│   ├── rest_api.txt
+│   └── dev.txt
+│
+├── docker/
+│   ├── Dockerfile.mcp
+│   ├── Dockerfile.rest
+│   └── docker-compose.yml
+│
+├── .env.example
+├── pyproject.toml
+└── README.md
 ```
 
 ---
 
-## 1. MCP Server Core (server.py)
+## 1. Core Modüller (Bağımsız)
+
+### core/interfaces/alert_provider.py
 
 ```python
-# mcp_server/server.py
+# core/interfaces/alert_provider.py
 
-import asyncio
-from mcp import Server, Tool, Context
-from typing import Dict, Any
+from abc import ABC, abstractmethod
+from typing import List, Dict, Any, Optional
+from datetime import datetime
 
-class MCPSecurityServer:
-    def __init__(self):
-        self.server = Server("soc-l1-agent")
-        self.elastic = ElasticsearchService()
-        self.abuseipdb = AbuseIPDBService()
-        self.virustotal = VirusTotalService()
-        self.aggregator = EnrichmentAggregator()
-        
-        self._register_tools()
+class AlertProvider(ABC):
+    """Alert provider interface - herhangi bir implementasyon bu interface'i kullanır"""
     
-    def _register_tools(self):
-        # ALERT MANAGEMENT TOOLS
-        @self.server.tool("list_alerts")
-        async def list_alerts(
-            time_range: str = "24h",
-            severity: list[str] = ["critical", "high"],
-            status: str = "open",
-            limit: int = 50
-        ) -> list[Alert]:
-            """Get alerts from Elasticsearch Security"""
-            return await self.elastic.get_alerts(
-                time_range=time_range,
-                severity=severity,
-                status=status,
-                limit=limit
-            )
-        
-        @self.server.tool("get_alert_details")
-        async def get_alert_details(alert_id: str) -> AlertDetail:
-            """Get full alert payload with context"""
-            alert = await self.elastic.get_alert_by_id(alert_id)
-            
-            # Automatically enrich if suspicious
-            if alert.risk_score > 60:
-                alert = await self.aggregator.enrich_alert(alert)
-            
-            return alert
-        
-        @self.server.tool("update_alert_status")
-        async def update_alert_status(
-            alert_ids: list[str],
-            new_status: str,  # "acknowledged", "closed"
-            comment: str = None
-        ) -> BulkUpdateResult:
-            """Update workflow status of alerts"""
-            return await self.elastic.bulk_update_status(
-                alert_ids=alert_ids,
-                status=new_status,
-                comment=comment
-            )
-        
-        @self.server.tool("mark_false_positive")
-        async def mark_false_positive(
-            alert_id: str,
-            reason: str
-        ) -> bool:
-            """Mark alert as false positive"""
-            return await self.elastic.add_tag(
-                alert_id=alert_id,
-                tag="false-positive",
-                metadata={"reason": reason}
-            )
-        
-        # CASE MANAGEMENT TOOLS
-        @self.server.tool("create_case_from_alert")
-        async def create_case_from_alert(
-            alert_id: str,
-            case_title: str = None,
-            priority: str = "high"
-        ) -> Case:
-            """Create new case and link alert"""
-            alert = await self.elastic.get_alert_by_id(alert_id)
-            return await self.elastic.create_case(
-                alert=alert,
-                title=case_title or f"Alert {alert_id}",
-                priority=priority
-            )
-        
-        @self.server.tool("add_case_note")
-        async def add_case_note(
-            case_id: str,
-            note: str
-        ) -> bool:
-            """Add analyst note to case"""
-            return await self.elastic.add_note(case_id, note)
-        
-        # ENRICHMENT TOOLS
-        @self.server.tool("enrich_with_external_sources")
-        async def enrich_with_external_sources(
-            ip: str = None,
-            hash: str = None,
-            domain: str = None
-        ) -> EnrichmentResult:
-            """Get threat intelligence from external APIs"""
-            tasks = []
-            result = {}
-            
-            if ip:
-                tasks.append(("abuseipdb", self.abuseipdb.check_ip(ip)))
-                tasks.append(("virustotal", self.virustotal.check_ip(ip)))
-                tasks.append(("graynoise", self.graynoise.check_ip(ip)))
-            
-            if hash:
-                tasks.append(("virustotal_hash", self.virustotal.check_hash(hash)))
-            
-            if domain:
-                tasks.append(("virustotal_domain", self.virustotal.check_domain(domain)))
-            
-            # Parallel execution with timeout
-            for name, task in tasks:
-                try:
-                    result[name] = await asyncio.wait_for(task, timeout=10.0)
-                except asyncio.TimeoutError:
-                    result[name] = {"error": "timeout"}
-                except Exception as e:
-                    result[name] = {"error": str(e)}
-            
-            return EnrichmentResult(**result)
-        
-        # AGGREGATION TOOLS
-        @self.server.tool("get_alert_statistics")
-        async def get_alert_statistics(time_range: str = "24h") -> Dict[str, Any]:
-            """Get aggregated stats for decision making"""
-            stats = await self.elastic.get_aggregations(time_range)
-            
-            # Identify noisy rules (more than 50 alerts in 24h)
-            noisy_rules = [
-                rule for rule, count in stats["by_rule"].items()
-                if count > 50
-            ]
-            
-            return {
-                "total_alerts": stats["total"],
-                "by_severity": stats["by_severity"],
-                "top_rules": stats["top_rules"][:5],
-                "noisy_rules": noisy_rules,
-                "recommendation": f"{len(noisy_rules)} rules are generating high volume"
-            }
-        
-        # HEALTH CHECK
-        @self.server.tool("health_check")
-        async def health_check() -> Dict[str, bool]:
-            """Check system health"""
-            elastic_ok = await self.elastic.ping()
-            return {
-                "elasticsearch": elastic_ok,
-                "abuseipdb": self.abuseipdb.is_available(),
-                "virustotal": self.virustotal.is_available()
-            }
+    @abstractmethod
+    async def get_alerts(
+        self,
+        time_range: str = "24h",
+        severity: Optional[List[str]] = None,
+        status: str = "open",
+        limit: int = 50,
+        **filters
+    ) -> List[Dict[str, Any]]:
+        """Get alerts with filters"""
+        pass
     
-    async def run(self):
-        """Start MCP server"""
-        await self.server.start()
+    @abstractmethod
+    async def get_alert_by_id(self, alert_id: str) -> Dict[str, Any]:
+        """Get single alert by ID"""
+        pass
+    
+    @abstractmethod
+    async def update_alert_status(
+        self,
+        alert_ids: List[str],
+        status: str,
+        comment: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Update alert workflow status"""
+        pass
+    
+    @abstractmethod
+    async def add_alert_tag(
+        self,
+        alert_id: str,
+        tag: str,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> bool:
+        """Add tag to alert"""
+        pass
+    
+    @abstractmethod
+    async def get_alert_statistics(self, time_range: str = "24h") -> Dict[str, Any]:
+        """Get alert statistics"""
+        pass
+    
+    @abstractmethod
+    async def health_check(self) -> bool:
+        """Check if provider is healthy"""
+        pass
 ```
 
----
-
-## 2. Elasticsearch Service (elasticsearch_client.py)
+### core/interfaces/enrichment_provider.py
 
 ```python
-# mcp_server/services/elasticsearch_client.py
+# core/interfaces/enrichment_provider.py
 
+from abc import ABC, abstractmethod
+from typing import Dict, Any, Optional, List
+
+class EnrichmentProvider(ABC):
+    """Enrichment provider interface"""
+    
+    @abstractmethod
+    async def enrich_ip(self, ip: str) -> Dict[str, Any]:
+        """Enrich IP address"""
+        pass
+    
+    @abstractmethod
+    async def enrich_hash(self, file_hash: str) -> Dict[str, Any]:
+        """Enrich file hash"""
+        pass
+    
+    @abstractmethod
+    async def enrich_domain(self, domain: str) -> Dict[str, Any]:
+        """Enrich domain"""
+        pass
+    
+    @abstractmethod
+    async def enrich_url(self, url: str) -> Dict[str, Any]:
+        """Enrich URL"""
+        pass
+    
+    @abstractmethod
+    async def bulk_enrich(self, iocs: Dict[str, List[str]]) -> Dict[str, Any]:
+        """Bulk enrich multiple IOCs"""
+        pass
+    
+    @abstractmethod
+    async def health_check(self) -> bool:
+        """Check if enrichment provider is healthy"""
+        pass
+
+class AggregatorInterface(ABC):
+    """Aggregator interface for combining multiple enrichment sources"""
+    
+    @abstractmethod
+    async def enrich_alert(self, alert: Dict[str, Any]) -> Dict[str, Any]:
+        """Enrich alert with all available sources"""
+        pass
+    
+    @abstractmethod
+    def calculate_risk(self, enrichment_results: Dict[str, Any]) -> int:
+        """Calculate aggregate risk score"""
+        pass
+    
+    @abstractmethod
+    def extract_tags(self, enrichment_results: Dict[str, Any]) -> List[str]:
+        """Extract intelligence tags"""
+        pass
+```
+
+### core/services/elasticsearch_client.py
+
+```python
+# core/services/elasticsearch_client.py
+
+from typing import List, Dict, Any, Optional
+from datetime import datetime, timedelta
 import aiohttp
 import asyncio
-from datetime import datetime, timedelta
-from typing import List, Dict, Any
+import logging
+from core.interfaces.alert_provider import AlertProvider
+from core.config.settings import Settings
+from core.models.alert import Alert, AlertDetail
 
-class ElasticsearchService:
-    def __init__(self, config):
-        self.host = config.ELASTICSEARCH_URL
-        self.api_key = config.ELASTICSEARCH_API_KEY
-        self.session = None
-        self.max_retries = 3
+logger = logging.getLogger(__name__)
+
+class ElasticsearchClient(AlertProvider):
+    """Elasticsearch implementation of AlertProvider"""
     
-    async def _request(self, method: str, path: str, data: dict = None):
-        """Generic Elasticsearch request with retry logic"""
+    def __init__(self, config: Settings = None):
+        self.config = config or Settings()
+        self.host = self.config.ELASTICSEARCH_URL
+        self.api_key = self.config.ELASTICSEARCH_API_KEY
+        self.max_retries = self.config.MAX_RETRIES
+        self.timeout = self.config.REQUEST_TIMEOUT
+        self._session: Optional[aiohttp.ClientSession] = None
+    
+    async def _get_session(self) -> aiohttp.ClientSession:
+        """Get or create session"""
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+        return self._session
+    
+    async def _request(self, method: str, path: str, data: dict = None) -> dict:
+        """Generic request with retry logic"""
         url = f"{self.host}/{path}"
         headers = {
             "Authorization": f"ApiKey {self.api_key}",
             "Content-Type": "application/json"
         }
         
+        session = await self._get_session()
+        
         for attempt in range(self.max_retries):
             try:
-                async with self.session.request(
-                    method, url, json=data, headers=headers, timeout=30
+                async with session.request(
+                    method, url, json=data, headers=headers, 
+                    timeout=aiohttp.ClientTimeout(total=self.timeout)
                 ) as resp:
                     resp.raise_for_status()
                     return await resp.json()
-            except Exception as e:
+            except aiohttp.ClientError as e:
                 if attempt == self.max_retries - 1:
+                    logger.error(f"Elasticsearch request failed after {self.max_retries} attempts: {e}")
                     raise
-                await asyncio.sleep(2 ** attempt)  # exponential backoff
+                wait_time = 2 ** attempt
+                logger.warning(f"Request failed, retrying in {wait_time}s: {e}")
+                await asyncio.sleep(wait_time)
+            except Exception as e:
+                logger.error(f"Unexpected error: {e}")
+                raise
     
-    async def get_alerts(self, time_range: str = "24h", **filters) -> List[Alert]:
-        """Query alerts from .siem-signals-* indices"""
-        # Build time range filter
+    async def get_alerts(
+        self,
+        time_range: str = "24h",
+        severity: Optional[List[str]] = None,
+        status: str = "open",
+        limit: int = 50,
+        **filters
+    ) -> List[Dict[str, Any]]:
+        """Implementation of AlertProvider.get_alerts"""
+        # Build time range
         end_time = datetime.utcnow()
         if time_range.endswith("h"):
             hours = int(time_range[:-1])
@@ -247,9 +285,9 @@ class ElasticsearchService:
         else:
             start_time = end_time - timedelta(hours=24)
         
-        # Build Elasticsearch query DSL
+        # Build query
         query = {
-            "size": filters.get("limit", 50),
+            "size": limit,
             "query": {
                 "bool": {
                     "filter": [
@@ -263,25 +301,20 @@ class ElasticsearchService:
                         },
                         {
                             "terms": {
-                                "kibana.alert.workflow_status": filters.get("status", ["open"])
+                                "kibana.alert.workflow_status": [status]
                             }
                         }
-                    ],
-                    "should": []
+                    ]
                 }
             },
             "sort": [{"@timestamp": "desc"}]
         }
         
-        # Add severity filter if provided
-        if filters.get("severity"):
+        if severity:
             query["query"]["bool"]["filter"].append({
-                "terms": {
-                    "kibana.alert.severity": filters["severity"]
-                }
+                "terms": {"kibana.alert.severity": severity}
             })
         
-        # Add risk score filter if provided
         if filters.get("min_risk_score"):
             query["query"]["bool"]["filter"].append({
                 "range": {
@@ -289,36 +322,28 @@ class ElasticsearchService:
                 }
             })
         
-        # Execute query
-        result = await self._request(
-            "POST",
-            ".siem-signals-*/_search",
-            data=query
-        )
+        result = await self._request("POST", ".siem-signals-*/_search", data=query)
         
-        # Parse hits
         alerts = []
         for hit in result.get("hits", {}).get("hits", []):
-            alerts.append(Alert.from_elasticsearch(hit))
+            alert = Alert.from_elasticsearch(hit)
+            alerts.append(alert.dict())
         
         return alerts
     
-    async def get_alert_by_id(self, alert_id: str) -> AlertDetail:
-        """Get full alert document by ID"""
-        result = await self._request(
-            "GET",
-            f".siem-signals-*/_doc/{alert_id}"
-        )
-        return AlertDetail.from_elasticsearch(result)
+    async def get_alert_by_id(self, alert_id: str) -> Dict[str, Any]:
+        """Get single alert by ID"""
+        result = await self._request("GET", f".siem-signals-*/_doc/{alert_id}")
+        alert = AlertDetail.from_elasticsearch(result)
+        return alert.dict()
     
-    async def bulk_update_status(
-        self, 
-        alert_ids: List[str], 
-        status: str, 
-        comment: str = None
-    ) -> BulkUpdateResult:
-        """Update workflow status for multiple alerts"""
-        # Build bulk update payload
+    async def update_alert_status(
+        self,
+        alert_ids: List[str],
+        status: str,
+        comment: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Update alert workflow status"""
         operations = []
         for alert_id in alert_ids:
             operations.append({
@@ -333,78 +358,42 @@ class ElasticsearchService:
                 "doc_as_upsert": True
             })
         
-        result = await self._request(
-            "POST",
-            "_bulk",
-            data={"operations": operations}  # Will be serialized to ndjson
-        )
+        # Convert to ndjson format
+        ndjson = "\n".join(
+            [self._to_ndjson(op) for op in operations]
+        ) + "\n"
         
-        return BulkUpdateResult(
-            total=len(alert_ids),
-            failed=result.get("errors", False)
-        )
+        result = await self._request("POST", "_bulk", data={"operations": operations})
+        
+        return {
+            "total": len(alert_ids),
+            "failed": result.get("errors", False),
+            "success_count": len(alert_ids) - result.get("errors", 0)
+        }
     
-    async def add_tag(self, alert_id: str, tag: str, metadata: dict = None):
-        """Add tag to alert (for false positives, suppression etc.)"""
+    def _to_ndjson(self, obj: dict) -> str:
+        """Convert dict to ndjson line"""
+        import json
+        return json.dumps(obj)
+    
+    async def add_alert_tag(
+        self,
+        alert_id: str,
+        tag: str,
+        metadata: Optional[Dict[str, Any]] = None
+    ) -> bool:
+        """Add tag to alert"""
         update_data = {
             "doc": {
                 "kibana.alert.workflow_tags": [tag],
                 "kibana.alert.workflow_metadata": metadata or {}
             }
         }
-        
-        await self._request(
-            "POST",
-            f".siem-signals-*/_update/{alert_id}",
-            data=update_data
-        )
+        await self._request("POST", f".siem-signals-*/_update/{alert_id}", data=update_data)
         return True
     
-    async def create_case(self, alert: Alert, title: str, priority: str) -> Case:
-        """Create case in Elasticsearch Cases plugin"""
-        # First, get the case plugin endpoint
-        case_data = {
-            "title": title,
-            "description": f"Alert triggered by rule: {alert.rule_name}\n"
-                          f"Severity: {alert.severity}\n"
-                          f"Risk Score: {alert.risk_score}\n"
-                          f"Source IP: {alert.source_ip}\n"
-                          f"Timestamp: {alert.timestamp}",
-            "severity": priority,
-            "tags": ["AI-generated", "auto-triage"],
-            "connector": None,
-            "settings": {"syncAlerts": True}
-        }
-        
-        result = await self._request(
-            "POST",
-            "api/cases",
-            data=case_data
-        )
-        
-        case_id = result.get("id")
-        
-        # Link the alert to this case
-        await self._request(
-            "POST",
-            f"api/cases/{case_id}/alerts",
-            data={"alertIds": [alert.id]}
-        )
-        
-        return Case.from_elasticsearch(result)
-    
-    async def add_note(self, case_id: str, note: str) -> bool:
-        """Add note to case"""
-        await self._request(
-            "POST",
-            f"api/cases/{case_id}/notes",
-            data={"note": note}
-        )
-        return True
-    
-    async def get_aggregations(self, time_range: str) -> Dict[str, Any]:
-        """Get alert statistics and aggregations"""
-        # Build aggregation query
+    async def get_alert_statistics(self, time_range: str = "24h") -> Dict[str, Any]:
+        """Get alert statistics"""
         query = {
             "size": 0,
             "aggs": {
@@ -429,441 +418,1206 @@ class ElasticsearchService:
             }
         }
         
-        result = await self._request(
-            "POST",
-            ".siem-signals-*/_search",
-            data=query
-        )
+        result = await self._request("POST", ".siem-signals-*/_search", data=query)
+        aggs = result.get("aggregations", {})
         
         return {
-            "total": result["aggregations"]["total"]["value"],
+            "total": aggs.get("total", {}).get("value", 0),
             "by_severity": {
                 bucket["key"]: bucket["doc_count"]
-                for bucket in result["aggregations"]["by_severity"]["buckets"]
+                for bucket in aggs.get("by_severity", {}).get("buckets", [])
             },
             "top_rules": [
                 {"rule": bucket["key"], "count": bucket["doc_count"]}
-                for bucket in result["aggregations"]["by_rule"]["buckets"]
+                for bucket in aggs.get("by_rule", {}).get("buckets", [])
             ],
             "top_source_ips": [
                 {"ip": bucket["key"], "count": bucket["doc_count"]}
-                for bucket in result["aggregations"]["by_source_ip"]["buckets"]
+                for bucket in aggs.get("by_source_ip", {}).get("buckets", [])
             ]
         }
     
-    async def ping(self) -> bool:
-        """Health check"""
+    async def health_check(self) -> bool:
+        """Check Elasticsearch health"""
         try:
             await self._request("GET", "_cluster/health")
             return True
-        except:
+        except Exception:
+            return False
+    
+    async def close(self):
+        """Close session"""
+        if self._session:
+            await self._session.close()
+```
+
+### core/services/external_clients.py (Modüler Versiyon)
+
+```python
+# core/services/external_clients.py
+
+from typing import Dict, Any, Optional, List
+from datetime import datetime
+import aiohttp
+import asyncio
+import logging
+from core.interfaces.enrichment_provider import EnrichmentProvider
+from core.config.settings import Settings
+from core.config.rate_limiter import RateLimiter
+from core.services.cache_manager import CacheManager
+
+logger = logging.getLogger(__name__)
+
+class BaseEnrichmentService(EnrichmentProvider):
+    """Base class for enrichment services"""
+    
+    def __init__(self, config: Settings):
+        self.config = config
+        self.cache = CacheManager(config.CACHE_TTL)
+        self.rate_limiter = RateLimiter(config.REQUEST_TIMEOUT)
+        self._session: Optional[aiohttp.ClientSession] = None
+    
+    async def _get_session(self) -> aiohttp.ClientSession:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+        return self._session
+    
+    async def _make_request(
+        self,
+        url: str,
+        headers: Dict[str, str],
+        params: Optional[Dict[str, Any]] = None,
+        timeout: int = 15
+    ) -> Dict[str, Any]:
+        """Make HTTP request with retry logic"""
+        session = await self._get_session()
+        
+        for attempt in range(self.config.MAX_RETRIES):
+            try:
+                await self.rate_limiter.acquire()
+                
+                async with session.get(
+                    url,
+                    headers=headers,
+                    params=params,
+                    timeout=aiohttp.ClientTimeout(total=timeout)
+                ) as resp:
+                    if resp.status == 429:  # Rate limit
+                        wait_time = 2 ** attempt * 5
+                        logger.warning(f"Rate limited, waiting {wait_time}s")
+                        await asyncio.sleep(wait_time)
+                        continue
+                    
+                    resp.raise_for_status()
+                    return await resp.json()
+                    
+            except asyncio.TimeoutError:
+                if attempt == self.config.MAX_RETRIES - 1:
+                    logger.error(f"Timeout after {self.config.MAX_RETRIES} attempts")
+                    return {"error": "timeout"}
+                await asyncio.sleep(2 ** attempt)
+            except Exception as e:
+                if attempt == self.config.MAX_RETRIES - 1:
+                    logger.error(f"Request failed: {e}")
+                    return {"error": str(e)}
+                await asyncio.sleep(2 ** attempt)
+            finally:
+                self.rate_limiter.release()
+        
+        return {"error": "max_retries_exceeded"}
+
+class AbuseIPDBService(BaseEnrichmentService):
+    """AbuseIPDB enrichment service"""
+    
+    def __init__(self, config: Settings):
+        super().__init__(config)
+        self.api_key = config.ABUSEIPDB_API_KEY
+        self.base_url = "https://api.abuseipdb.com/api/v2"
+        self.cache_key_prefix = "abuseipdb"
+    
+    async def enrich_ip(self, ip: str) -> Dict[str, Any]:
+        """Enrich IP with AbuseIPDB"""
+        cache_key = f"{self.cache_key_prefix}:{ip}"
+        
+        # Check cache
+        cached = await self.cache.get(cache_key)
+        if cached:
+            return cached
+        
+        result = await self._make_request(
+            url=f"{self.base_url}/check",
+            headers={
+                "Key": self.api_key,
+                "Accept": "application/json"
+            },
+            params={
+                "ipAddress": ip,
+                "maxAgeInDays": 90,
+                "verbose": True
+            }
+        )
+        
+        if "error" not in result:
+            data = result.get("data", {})
+            enriched = {
+                "ip": ip,
+                "provider": "abuseipdb",
+                "is_abuse": data.get("abuseConfidenceScore", 0) > 30,
+                "confidence_score": data.get("abuseConfidenceScore", 0),
+                "categories": data.get("categories", []),
+                "country": data.get("countryCode"),
+                "isp": data.get("isp"),
+                "domain": data.get("domain"),
+                "total_reports": data.get("totalReports", 0),
+                "last_reported": data.get("lastReportedAt"),
+                "is_public": data.get("isPublic", True)
+            }
+            
+            # Cache result
+            await self.cache.set(cache_key, enriched)
+            return enriched
+        
+        return {"ip": ip, "provider": "abuseipdb", "error": result.get("error")}
+    
+    async def enrich_hash(self, file_hash: str) -> Dict[str, Any]:
+        """Not supported by AbuseIPDB"""
+        return {"error": "hash_enrichment_not_supported", "provider": "abuseipdb"}
+    
+    async def enrich_domain(self, domain: str) -> Dict[str, Any]:
+        """Not supported by AbuseIPDB"""
+        return {"error": "domain_enrichment_not_supported", "provider": "abuseipdb"}
+    
+    async def enrich_url(self, url: str) -> Dict[str, Any]:
+        """Not supported by AbuseIPDB"""
+        return {"error": "url_enrichment_not_supported", "provider": "abuseipdb"}
+    
+    async def bulk_enrich(self, iocs: Dict[str, List[str]]) -> Dict[str, Any]:
+        """Bulk enrich multiple IOCs"""
+        results = {}
+        for ioc_type, values in iocs.items():
+            if ioc_type == "ips":
+                for ip in values[:5]:  # Limit to 5
+                    results[f"ip_{ip}"] = await self.enrich_ip(ip)
+        return results
+    
+    async def health_check(self) -> bool:
+        """Check if service is available"""
+        try:
+            await self._make_request(
+                url=f"{self.base_url}/check",
+                headers={"Key": self.api_key, "Accept": "application/json"},
+                params={"ipAddress": "8.8.8.8"}
+            )
+            return True
+        except Exception:
+            return False
+
+class VirusTotalService(BaseEnrichmentService):
+    """VirusTotal enrichment service"""
+    
+    def __init__(self, config: Settings):
+        super().__init__(config)
+        self.api_key = config.VIRUSTOTAL_API_KEY
+        self.base_url = "https://www.virustotal.com/api/v3"
+        self.cache_key_prefix = "virustotal"
+    
+    async def enrich_ip(self, ip: str) -> Dict[str, Any]:
+        """Enrich IP with VirusTotal"""
+        cache_key = f"{self.cache_key_prefix}:ip:{ip}"
+        
+        cached = await self.cache.get(cache_key)
+        if cached:
+            return cached
+        
+        result = await self._make_request(
+            url=f"{self.base_url}/ip_addresses/{ip}",
+            headers={
+                "x-apikey": self.api_key,
+                "Accept": "application/json"
+            }
+        )
+        
+        if "error" not in result and "data" in result:
+            attributes = result["data"].get("attributes", {})
+            stats = attributes.get("last_analysis_stats", {})
+            
+            enriched = {
+                "ip": ip,
+                "provider": "virustotal",
+                "found": True,
+                "malicious_count": stats.get("malicious", 0),
+                "suspicious_count": stats.get("suspicious", 0),
+                "harmless_count": stats.get("harmless", 0),
+                "total_scanners": sum(stats.values()),
+                "asn": attributes.get("asn"),
+                "country": attributes.get("country"),
+                "reputation": attributes.get("reputation"),
+                "last_analysis_date": attributes.get("last_analysis_date"),
+                "is_malicious": stats.get("malicious", 0) > 3
+            }
+            
+            await self.cache.set(cache_key, enriched)
+            return enriched
+        
+        return {"ip": ip, "provider": "virustotal", "found": False, "error": result.get("error")}
+    
+    async def enrich_hash(self, file_hash: str) -> Dict[str, Any]:
+        """Enrich file hash with VirusTotal"""
+        cache_key = f"{self.cache_key_prefix}:hash:{file_hash}"
+        
+        cached = await self.cache.get(cache_key)
+        if cached:
+            return cached
+        
+        result = await self._make_request(
+            url=f"{self.base_url}/files/{file_hash}",
+            headers={
+                "x-apikey": self.api_key,
+                "Accept": "application/json"
+            }
+        )
+        
+        if "error" not in result and "data" in result:
+            attributes = result["data"].get("attributes", {})
+            stats = attributes.get("last_analysis_stats", {})
+            
+            enriched = {
+                "hash": file_hash,
+                "provider": "virustotal",
+                "found": True,
+                "malicious_count": stats.get("malicious", 0),
+                "suspicious_count": stats.get("suspicious", 0),
+                "harmless_count": stats.get("harmless", 0),
+                "total_scanners": sum(stats.values()),
+                "md5": attributes.get("md5"),
+                "sha1": attributes.get("sha1"),
+                "sha256": attributes.get("sha256"),
+                "size": attributes.get("size"),
+                "type": attributes.get("type_description"),
+                "names": attributes.get("names", []),
+                "last_analysis_date": attributes.get("last_analysis_date"),
+                "is_malicious": stats.get("malicious", 0) > 3
+            }
+            
+            await self.cache.set(cache_key, enriched)
+            return enriched
+        
+        return {"hash": file_hash, "provider": "virustotal", "found": False, "error": result.get("error")}
+    
+    async def enrich_domain(self, domain: str) -> Dict[str, Any]:
+        """Enrich domain with VirusTotal"""
+        cache_key = f"{self.cache_key_prefix}:domain:{domain}"
+        
+        cached = await self.cache.get(cache_key)
+        if cached:
+            return cached
+        
+        result = await self._make_request(
+            url=f"{self.base_url}/domains/{domain}",
+            headers={
+                "x-apikey": self.api_key,
+                "Accept": "application/json"
+            }
+        )
+        
+        if "error" not in result and "data" in result:
+            attributes = result["data"].get("attributes", {})
+            stats = attributes.get("last_analysis_stats", {})
+            
+            enriched = {
+                "domain": domain,
+                "provider": "virustotal",
+                "found": True,
+                "malicious_count": stats.get("malicious", 0),
+                "suspicious_count": stats.get("suspicious", 0),
+                "harmless_count": stats.get("harmless", 0),
+                "total_scanners": sum(stats.values()),
+                "registrar": attributes.get("registrar"),
+                "creation_date": attributes.get("creation_date"),
+                "last_analysis_date": attributes.get("last_analysis_date"),
+                "is_malicious": stats.get("malicious", 0) > 3
+            }
+            
+            await self.cache.set(cache_key, enriched)
+            return enriched
+        
+        return {"domain": domain, "provider": "virustotal", "found": False, "error": result.get("error")}
+    
+    async def enrich_url(self, url: str) -> Dict[str, Any]:
+        """Enrich URL with VirusTotal"""
+        cache_key = f"{self.cache_key_prefix}:url:{url}"
+        
+        cached = await self.cache.get(cache_key)
+        if cached:
+            return cached
+        
+        # URL needs to be encoded
+        import base64
+        encoded_url = base64.urlsafe_b64encode(url.encode()).decode().strip("=")
+        
+        result = await self._make_request(
+            url=f"{self.base_url}/urls/{encoded_url}",
+            headers={
+                "x-apikey": self.api_key,
+                "Accept": "application/json"
+            }
+        )
+        
+        if "error" not in result and "data" in result:
+            attributes = result["data"].get("attributes", {})
+            stats = attributes.get("last_analysis_stats", {})
+            
+            enriched = {
+                "url": url,
+                "provider": "virustotal",
+                "found": True,
+                "malicious_count": stats.get("malicious", 0),
+                "suspicious_count": stats.get("suspicious", 0),
+                "harmless_count": stats.get("harmless", 0),
+                "total_scanners": sum(stats.values()),
+                "last_analysis_date": attributes.get("last_analysis_date"),
+                "is_malicious": stats.get("malicious", 0) > 3
+            }
+            
+            await self.cache.set(cache_key, enriched)
+            return enriched
+        
+        return {"url": url, "provider": "virustotal", "found": False, "error": result.get("error")}
+    
+    async def bulk_enrich(self, iocs: Dict[str, List[str]]) -> Dict[str, Any]:
+        """Bulk enrich multiple IOCs"""
+        results = {}
+        
+        for ioc_type, values in iocs.items():
+            if ioc_type == "ips":
+                for ip in values[:5]:
+                    results[f"ip_{ip}"] = await self.enrich_ip(ip)
+            elif ioc_type == "hashes":
+                for h in values[:3]:
+                    results[f"hash_{h}"] = await self.enrich_hash(h)
+            elif ioc_type == "domains":
+                for domain in values[:3]:
+                    results[f"domain_{domain}"] = await self.enrich_domain(domain)
+        
+        return results
+    
+    async def health_check(self) -> bool:
+        """Check if service is available"""
+        try:
+            # Try to check a known IP
+            await self.enrich_ip("8.8.8.8")
+            return True
+        except Exception:
+            return False
+
+class GreyNoiseService(BaseEnrichmentService):
+    """GreyNoise enrichment service"""
+    
+    def __init__(self, config: Settings):
+        super().__init__(config)
+        self.api_key = config.GREYNOISE_API_KEY
+        self.base_url = "https://api.greynoise.io/v3/community"
+        self.cache_key_prefix = "greynoise"
+    
+    async def enrich_ip(self, ip: str) -> Dict[str, Any]:
+        """Enrich IP with GreyNoise"""
+        if not self.api_key:
+            return {"error": "api_key_not_configured", "provider": "greynoise"}
+        
+        cache_key = f"{self.cache_key_prefix}:{ip}"
+        
+        cached = await self.cache.get(cache_key)
+        if cached:
+            return cached
+        
+        result = await self._make_request(
+            url=f"{self.base_url}/{ip}",
+            headers={
+                "key": self.api_key,
+                "Accept": "application/json"
+            }
+        )
+        
+        if "error" not in result:
+            enriched = {
+                "ip": ip,
+                "provider": "greynoise",
+                "classification": result.get("classification"),  # benign, malicious, unknown
+                "noise": result.get("noise", False),
+                "riot": result.get("riot", False),
+                "last_seen": result.get("last_seen"),
+                "name": result.get("name"),
+                "link": result.get("link")
+            }
+            
+            await self.cache.set(cache_key, enriched)
+            return enriched
+        
+        return {"ip": ip, "provider": "greynoise", "error": result.get("error")}
+    
+    # Other methods implementation...
+    async def enrich_hash(self, file_hash: str) -> Dict[str, Any]:
+        return {"error": "hash_enrichment_not_supported", "provider": "greynoise"}
+    
+    async def enrich_domain(self, domain: str) -> Dict[str, Any]:
+        return {"error": "domain_enrichment_not_supported", "provider": "greynoise"}
+    
+    async def enrich_url(self, url: str) -> Dict[str, Any]:
+        return {"error": "url_enrichment_not_supported", "provider": "greynoise"}
+    
+    async def bulk_enrich(self, iocs: Dict[str, List[str]]) -> Dict[str, Any]:
+        results = {}
+        for ip in iocs.get("ips", [])[:5]:
+            results[f"ip_{ip}"] = await self.enrich_ip(ip)
+        return results
+    
+    async def health_check(self) -> bool:
+        if not self.api_key:
+            return False
+        try:
+            await self.enrich_ip("8.8.8.8")
+            return True
+        except Exception:
             return False
 ```
 
----
-
-## 3. External Services (external_clients.py)
+### core/services/aggregator.py
 
 ```python
-# mcp_server/services/external_clients.py
+# core/services/aggregator.py
 
-import aiohttp
-import asyncio
-from typing import Optional
+from typing import Dict, Any, List, Optional
+from core.interfaces.enrichment_provider import AggregatorInterface
+from core.services.external_clients import (
+    AbuseIPDBService,
+    VirusTotalService,
+    GreyNoiseService
+)
+from core.config.settings import Settings
+import logging
 
-class RateLimiter:
-    """Simple rate limiter for API quotas"""
-    def __init__(self, calls_per_minute: int):
-        self.calls_per_minute = calls_per_minute
-        self.semaphore = asyncio.Semaphore(calls_per_minute)
-        self.last_reset = datetime.utcnow()
+logger = logging.getLogger(__name__)
+
+class EnrichmentAggregator(AggregatorInterface):
+    """Aggregator for multiple enrichment sources"""
     
-    async def acquire(self):
-        now = datetime.utcnow()
-        if (now - self.last_reset).seconds >= 60:
-            self.semaphore = asyncio.Semaphore(self.calls_per_minute)
-            self.last_reset = now
-        
-        await self.semaphore.acquire()
-    
-    def release(self):
-        self.semaphore.release()
-
-class AbuseIPDBService:
-    def __init__(self, config):
-        self.api_key = config.ABUSEIPDB_API_KEY
-        self.base_url = "https://api.abuseipdb.com/api/v2"
-        self.rate_limiter = RateLimiter(60)  # 60 calls per minute
-        self.cache = {}  # Simple in-memory cache
-    
-    async def check_ip(self, ip: str, max_age_minutes: int = 5) -> dict:
-        """Check IP against AbuseIPDB"""
-        # Check cache first
-        cache_key = f"abuse_{ip}"
-        if cache_key in self.cache:
-            cached, timestamp = self.cache[cache_key]
-            if (datetime.utcnow() - timestamp).seconds < max_age_minutes * 60:
-                return cached
-        
-        await self.rate_limiter.acquire()
-        
-        try:
-            async with aiohttp.ClientSession() as session:
-                params = {
-                    "ipAddress": ip,
-                    "maxAgeInDays": 90,
-                    "verbose": True
-                }
-                headers = {
-                    "Key": self.api_key,
-                    "Accept": "application/json"
-                }
-                
-                async with session.get(
-                    f"{self.base_url}/check",
-                    params=params,
-                    headers=headers,
-                    timeout=15
-                ) as resp:
-                    if resp.status == 429:  # Rate limited
-                        await asyncio.sleep(5)
-                        return await self.check_ip(ip, max_age_minutes)
-                    
-                    data = await resp.json()
-                    
-                    # Parse and normalize response
-                    result = {
-                        "ip": ip,
-                        "is_abuse": data["data"]["abuseConfidenceScore"] > 30,
-                        "confidence_score": data["data"]["abuseConfidenceScore"],
-                        "categories": data["data"]["categories"],
-                        "country": data["data"].get("countryCode"),
-                        "isp": data["data"].get("isp"),
-                        "domain": data["data"].get("domain"),
-                        "total_reports": data["data"]["totalReports"],
-                        "last_reported": data["data"].get("lastReportedAt"),
-                        "is_public": data["data"].get("isPublic", True)
-                    }
-                    
-                    # Update cache
-                    self.cache[cache_key] = (result, datetime.utcnow())
-                    
-                    return result
-                    
-        except asyncio.TimeoutError:
-            return {"error": "timeout", "ip": ip}
-        except Exception as e:
-            return {"error": str(e), "ip": ip}
-        finally:
-            self.rate_limiter.release()
-
-class VirusTotalService:
-    def __init__(self, config):
-        self.api_key = config.VIRUSTOTAL_API_KEY
-        self.base_url = "https://www.virustotal.com/api/v3"
-        self.rate_limiter = RateLimiter(4)  # 4 calls per minute for free tier
-        self.cache = {}
-    
-    async def check_ip(self, ip: str) -> dict:
-        """Check IP against VirusTotal"""
-        cache_key = f"vt_ip_{ip}"
-        if cache_key in self.cache:
-            cached, timestamp = self.cache[cache_key]
-            if (datetime.utcnow() - timestamp).seconds < 300:  # 5 min cache
-                return cached
-        
-        await self.rate_limiter.acquire()
-        
-        try:
-            async with aiohttp.ClientSession() as session:
-                headers = {
-                    "x-apikey": self.api_key,
-                    "Accept": "application/json"
-                }
-                
-                async with session.get(
-                    f"{self.base_url}/ip_addresses/{ip}",
-                    headers=headers,
-                    timeout=15
-                ) as resp:
-                    if resp.status == 429:
-                        await asyncio.sleep(10)
-                        return await self.check_ip(ip)
-                    
-                    if resp.status == 404:
-                        return {"ip": ip, "found": False}
-                    
-                    data = await resp.json()
-                    attributes = data["data"]["attributes"]
-                    
-                    # Parse virus total stats
-                    result = {
-                        "ip": ip,
-                        "found": True,
-                        "malicious_count": attributes.get("last_analysis_stats", {}).get("malicious", 0),
-                        "suspicious_count": attributes.get("last_analysis_stats", {}).get("suspicious", 0),
-                        "total_scanners": sum(attributes.get("last_analysis_stats", {}).values()),
-                        "asn": attributes.get("asn"),
-                        "country": attributes.get("country"),
-                        "reputation": attributes.get("reputation"),
-                        "last_analysis_date": attributes.get("last_analysis_date"),
-                        "is_malicious": attributes.get("last_analysis_stats", {}).get("malicious", 0) > 3
-                    }
-                    
-                    self.cache[cache_key] = (result, datetime.utcnow())
-                    return result
-                    
-        except Exception as e:
-            return {"error": str(e), "ip": ip}
-        finally:
-            self.rate_limiter.release()
-    
-    async def check_hash(self, file_hash: str) -> dict:
-        """Check file hash against VirusTotal"""
-        # Similar implementation as check_ip but for files endpoint
-        # ...
-        
-    async def check_domain(self, domain: str) -> dict:
-        """Check domain against VirusTotal"""
-        # Similar implementation as check_ip but for domains endpoint
-        # ...
-
-class GreyNoiseService:
-    def __init__(self, config):
-        self.api_key = config.GREYNOISE_API_KEY
-        self.base_url = "https://api.greynoise.io/v3/community"
-        self.rate_limiter = RateLimiter(30)
-        self.cache = {}
-    
-    async def check_ip(self, ip: str) -> dict:
-        """Check if IP is background noise or targeted"""
-        cache_key = f"gn_{ip}"
-        if cache_key in self.cache:
-            cached, timestamp = self.cache[cache_key]
-            if (datetime.utcnow() - timestamp).seconds < 3600:  # 1 hour cache
-                return cached
-        
-        await self.rate_limiter.acquire()
-        
-        try:
-            async with aiohttp.ClientSession() as session:
-                headers = {
-                    "key": self.api_key,
-                    "Accept": "application/json"
-                }
-                
-                async with session.get(
-                    f"{self.base_url}/{ip}",
-                    headers=headers,
-                    timeout=10
-                ) as resp:
-                    if resp.status == 404:
-                        return {"ip": ip, "classification": "unknown"}
-                    
-                    data = await resp.json()
-                    
-                    result = {
-                        "ip": ip,
-                        "classification": data.get("classification"),  # "benign", "malicious", "unknown"
-                        "noise": data.get("noise", False),
-                        "riot": data.get("riot", False),
-                        "last_seen": data.get("last_seen"),
-                        "name": data.get("name"),
-                        "link": data.get("link")
-                    }
-                    
-                    self.cache[cache_key] = (result, datetime.utcnow())
-                    return result
-                    
-        except Exception as e:
-            return {"error": str(e), "ip": ip}
-        finally:
-            self.rate_limiter.release()
-```
-
----
-
-## 4. Enrichment Aggregator (aggregator.py)
-
-```python
-# mcp_server/services/aggregator.py
-
-import asyncio
-from typing import Dict, Any
-
-class EnrichmentAggregator:
-    """Parallel enrichment of alerts with external sources"""
-    
-    def __init__(self):
+    def __init__(self, config: Settings):
+        self.config = config
         self.services = {
             "abuseipdb": AbuseIPDBService(config),
             "virustotal": VirusTotalService(config),
-            "graynoise": GreyNoiseService(config)
         }
-    
-    async def enrich_alert(self, alert: Alert) -> AlertDetail:
-        """Enrich an alert with all available external sources"""
         
+        # Optionally add GreyNoise
+        if config.GREYNOISE_API_KEY:
+            self.services["graynoise"] = GreyNoiseService(config)
+    
+    async def enrich_alert(self, alert: Dict[str, Any]) -> Dict[str, Any]:
+        """Enrich alert with all available sources"""
         # Extract IOCs from alert
+        iocs = self._extract_iocs(alert)
+        
+        # Enrich each IOC
+        enrichment_results = {}
+        
+        # Enrich IPs
+        for ip in iocs.get("ips", [])[:5]:
+            result = await self._enrich_single_ioc("ip", ip)
+            enrichment_results[f"ip_{ip}"] = result
+        
+        # Enrich hashes
+        for hash_val in iocs.get("hashes", [])[:3]:
+            result = await self._enrich_single_ioc("hash", hash_val)
+            enrichment_results[f"hash_{hash_val}"] = result
+        
+        # Enrich domains
+        for domain in iocs.get("domains", [])[:3]:
+            result = await self._enrich_single_ioc("domain", domain)
+            enrichment_results[f"domain_{domain}"] = result
+        
+        # Calculate aggregate risk
+        alert["enrichment"] = enrichment_results
+        alert["aggregated_risk"] = self.calculate_risk(enrichment_results)
+        alert["intel_tags"] = self.extract_tags(enrichment_results)
+        
+        return alert
+    
+    async def _enrich_single_ioc(self, ioc_type: str, value: str) -> Dict[str, Any]:
+        """Enrich a single IOC with all services"""
+        results = {}
+        
+        for service_name, service in self.services.items():
+            try:
+                if ioc_type == "ip":
+                    result = await service.enrich_ip(value)
+                elif ioc_type == "hash":
+                    result = await service.enrich_hash(value)
+                elif ioc_type == "domain":
+                    result = await service.enrich_domain(value)
+                else:
+                    result = {"error": f"unsupported_ioc_type_{ioc_type}"}
+                
+                results[service_name] = result
+            except Exception as e:
+                logger.error(f"Error enriching {ioc_type} {value} with {service_name}: {e}")
+                results[service_name] = {"error": str(e)}
+        
+        return results
+    
+    def _extract_iocs(self, alert: Dict[str, Any]) -> Dict[str, List[str]]:
+        """Extract IOCs from alert"""
         iocs = {
             "ips": [],
             "hashes": [],
             "domains": []
         }
         
-        # Extract source/destination IPs
-        if hasattr(alert, "source_ip"):
-            iocs["ips"].append(alert.source_ip)
-        if hasattr(alert, "destination_ip"):
-            iocs["ips"].append(alert.destination_ip)
+        # Extract IPs
+        if alert.get("source_ip"):
+            iocs["ips"].append(alert["source_ip"])
+        if alert.get("destination_ip"):
+            iocs["ips"].append(alert["destination_ip"])
         
-        # Extract file hashes
-        if hasattr(alert, "file_hash"):
-            iocs["hashes"].append(alert.file_hash)
+        # Extract hash
+        if alert.get("file_hash"):
+            iocs["hashes"].append(alert["file_hash"])
         
-        # Extract domains
-        if hasattr(alert, "domain"):
-            iocs["domains"].append(alert.domain)
+        # Extract domain
+        if alert.get("domain"):
+            iocs["domains"].append(alert["domain"])
         
-        # Build enrichment tasks
-        tasks = []
+        # Remove duplicates
+        iocs["ips"] = list(set(iocs["ips"]))
+        iocs["hashes"] = list(set(iocs["hashes"]))
+        iocs["domains"] = list(set(iocs["domains"]))
         
-        # Unique IPs (max 5)
-        for ip in list(set(iocs["ips"]))[:5]:
-            tasks.append(("enrich_ip", ip, self._enrich_ip(ip)))
-        
-        # Hashes (max 3)
-        for hash in list(set(iocs["hashes"]))[:3]:
-            tasks.append(("enrich_hash", hash, self._enrich_hash(hash)))
-        
-        # Domains (max 3)
-        for domain in list(set(iocs["domains"]))[:3]:
-            tasks.append(("enrich_domain", domain, self._enrich_domain(domain)))
-        
-        # Execute all tasks in parallel with timeout
-        results = {}
-        for ioc_type, value, task in tasks:
-            try:
-                results[f"{ioc_type}_{value}"] = await asyncio.wait_for(
-                    task, timeout=12.0
-                )
-            except asyncio.TimeoutError:
-                results[f"{ioc_type}_{value}"] = {"error": "timeout"}
-            except Exception as e:
-                results[f"{ioc_type}_{value}"] = {"error": str(e)}
-        
-        # Add enrichment to alert
-        alert.enrichment = results
-        
-        # Calculate aggregate risk
-        alert.aggregated_risk = self._calculate_risk(results)
-        
-        # Add intelligence tags
-        alert.intel_tags = self._extract_tags(results)
-        
-        return alert
+        return iocs
     
-    async def _enrich_ip(self, ip: str) -> Dict[str, Any]:
-        """Parallel enrichment for a single IP"""
-        abuse_task = self.services["abuseipdb"].check_ip(ip)
-        vt_task = self.services["virustotal"].check_ip(ip)
-        gn_task = self.services["graynoise"].check_ip(ip)
-        
-        abuse, vt, gn = await asyncio.gather(
-            abuse_task, vt_task, gn_task,
-            return_exceptions=True
-        )
-        
-        return {
-            "abuseipdb": abuse if not isinstance(abuse, Exception) else {"error": str(abuse)},
-            "virustotal": vt if not isinstance(vt, Exception) else {"error": str(vt)},
-            "graynoise": gn if not isinstance(gn, Exception) else {"error": str(gn)}
-        }
-    
-    async def _enrich_hash(self, hash: str) -> Dict[str, Any]:
-        """Enrich a file hash"""
-        vt_task = self.services["virustotal"].check_hash(hash)
-        vt = await vt_task
-        return {"virustotal": vt}
-    
-    async def _enrich_domain(self, domain: str) -> Dict[str, Any]:
-        """Enrich a domain"""
-        vt_task = self.services["virustotal"].check_domain(domain)
-        vt = await vt_task
-        return {"virustotal": vt}
-    
-    def _calculate_risk(self, results: dict) -> int:
-        """Calculate aggregated risk score based on enrichments"""
+    def calculate_risk(self, enrichment_results: Dict[str, Any]) -> int:
+        """Calculate aggregate risk score"""
         risk_score = 0
         
-        for key, value in results.items():
+        for key, value in enrichment_results.items():
             # Check AbuseIPDB confidence
-            if "abuseipdb" in key and isinstance(value, dict):
-                if value.get("confidence_score", 0) > 80:
+            if "abuseipdb" in str(key) and isinstance(value, dict):
+                confidence = value.get("confidence_score", 0)
+                if confidence > 80:
                     risk_score += 30
-                elif value.get("confidence_score", 0) > 50:
+                elif confidence > 50:
                     risk_score += 15
+                elif confidence > 30:
+                    risk_score += 5
             
             # Check VirusTotal malicious
-            if "virustotal" in key and isinstance(value, dict):
-                if value.get("malicious_count", 0) > 5:
-                    risk_score += 25
-                elif value.get("malicious_count", 0) > 2:
+            if "virustotal" in str(key) and isinstance(value, dict):
+                malicious = value.get("malicious_count", 0)
+                if malicious > 10:
+                    risk_score += 30
+                elif malicious > 5:
+                    risk_score += 20
+                elif malicious > 2:
                     risk_score += 10
+                elif malicious > 0:
+                    risk_score += 5
             
             # Check GreyNoise classification
-            if "graynoise" in key and isinstance(value, dict):
-                if value.get("classification") == "malicious":
+            if "graynoise" in str(key) and isinstance(value, dict):
+                classification = value.get("classification")
+                if classification == "malicious":
                     risk_score += 20
-                elif value.get("classification") == "unknown":
+                elif classification == "unknown":
                     risk_score += 5
         
         return min(risk_score, 100)  # Cap at 100
     
-    def _extract_tags(self, results: dict) -> List[str]:
-        """Extract intelligence tags from enrichment"""
+    def extract_tags(self, enrichment_results: Dict[str, Any]) -> List[str]:
+        """Extract intelligence tags"""
         tags = set()
         
-        for key, value in results.items():
-            if "abuseipdb" in key and isinstance(value, dict):
+        for key, value in enrichment_results.items():
+            if "abuseipdb" in str(key) and isinstance(value, dict):
                 if value.get("confidence_score", 0) > 70:
                     tags.add("abuseipdb-high-confidence")
+                if value.get("is_abuse"):
+                    tags.add("abuseipdb-malicious")
                 if value.get("categories"):
                     tags.add(f"abuse-category-{value['categories'][0]}")
             
-            if "virustotal" in key and isinstance(value, dict):
-                if value.get("malicious_count", 0) > 3:
+            if "virustotal" in str(key) and isinstance(value, dict):
+                if value.get("malicious_count", 0) > 5:
+                    tags.add("vt-highly-malicious")
+                elif value.get("malicious_count", 0) > 0:
                     tags.add("vt-malicious")
                 if value.get("suspicious_count", 0) > 3:
                     tags.add("vt-suspicious")
             
-            if "graynoise" in key and isinstance(value, dict):
+            if "graynoise" in str(key) and isinstance(value, dict):
                 if value.get("classification") == "malicious":
                     tags.add("graynoise-malicious")
                 elif value.get("noise"):
                     tags.add("graynoise-background-noise")
+                elif value.get("riot"):
+                    tags.add("graynoise-common-service")
         
         return list(tags)
 ```
 
----
-
-## 5. Data Models (models/)
+### core/services/cache_manager.py
 
 ```python
-# mcp_server/models/alert.py
+# core/services/cache_manager.py
+
+from typing import Optional, Any
+from datetime import datetime, timedelta
+import asyncio
+import json
+
+class CacheManager:
+    """Simple in-memory cache manager"""
+    
+    def __init__(self, default_ttl: int = 300):
+        self.default_ttl = default_ttl  # seconds
+        self._cache = {}
+        self._lock = asyncio.Lock()
+    
+    async def get(self, key: str) -> Optional[Any]:
+        """Get value from cache"""
+        async with self._lock:
+            if key in self._cache:
+                value, expiry = self._cache[key]
+                if datetime.utcnow() < expiry:
+                    return value
+                else:
+                    del self._cache[key]
+        return None
+    
+    async def set(self, key: str, value: Any, ttl: Optional[int] = None):
+        """Set value in cache with TTL"""
+        ttl = ttl or self.default_ttl
+        expiry = datetime.utcnow() + timedelta(seconds=ttl)
+        
+        async with self._lock:
+            self._cache[key] = (value, expiry)
+    
+    async def delete(self, key: str):
+        """Delete value from cache"""
+        async with self._lock:
+            if key in self._cache:
+                del self._cache[key]
+    
+    async def clear(self):
+        """Clear all cache"""
+        async with self._lock:
+            self._cache.clear()
+    
+    async def get_or_set(self, key: str, factory, ttl: Optional[int] = None):
+        """Get from cache or set using factory function"""
+        value = await self.get(key)
+        if value is not None:
+            return value
+        
+        value = await factory()
+        await self.set(key, value, ttl)
+        return value
+```
+
+---
+
+## 2. MCP Adapter (Bağımsız Sunucu)
+
+### mcp_adapter/server.py
+
+```python
+# mcp_adapter/server.py
+
+from mcp import Server, Tool, Context
+from typing import Dict, Any, List
+import asyncio
+import logging
+
+from core.services.elasticsearch_client import ElasticsearchClient
+from core.services.aggregator import EnrichmentAggregator
+from core.config.settings import Settings
+from mcp_adapter.handlers.alert_handlers import AlertHandlers
+from mcp_adapter.handlers.case_handlers import CaseHandlers
+from mcp_adapter.handlers.enrichment_handlers import EnrichmentHandlers
+from mcp_adapter.tool_definitions import TOOL_DEFINITIONS
+
+logger = logging.getLogger(__name__)
+
+class MCPSecurityServer:
+    """MCP Server implementation using core modules"""
+    
+    def __init__(self):
+        self.config = Settings()
+        self.server = Server("soc-l1-agent")
+        
+        # Initialize core services
+        self.elastic = ElasticsearchClient(self.config)
+        self.aggregator = EnrichmentAggregator(self.config)
+        
+        # Initialize handlers
+        self.alert_handlers = AlertHandlers(self.elastic, self.aggregator)
+        self.case_handlers = CaseHandlers(self.elastic)
+        self.enrichment_handlers = EnrichmentHandlers(self.aggregator)
+        
+        # Register tools
+        self._register_tools()
+    
+    def _register_tools(self):
+        """Register all MCP tools"""
+        
+        # Alert management tools
+        @self.server.tool("list_alerts")
+        async def list_alerts(
+            time_range: str = "24h",
+            severity: List[str] = ["critical", "high"],
+            status: str = "open",
+            limit: int = 50
+        ) -> List[Dict[str, Any]]:
+            """Get alerts from Elasticsearch Security"""
+            return await self.alert_handlers.list_alerts(
+                time_range=time_range,
+                severity=severity,
+                status=status,
+                limit=limit
+            )
+        
+        @self.server.tool("get_alert_details")
+        async def get_alert_details(alert_id: str) -> Dict[str, Any]:
+            """Get full alert payload with context and enrichment"""
+            return await self.alert_handlers.get_alert_details(alert_id)
+        
+        @self.server.tool("update_alert_status")
+        async def update_alert_status(
+            alert_ids: List[str],
+            new_status: str,
+            comment: str = None
+        ) -> Dict[str, Any]:
+            """Update workflow status of alerts"""
+            return await self.alert_handlers.update_alert_status(
+                alert_ids=alert_ids,
+                new_status=new_status,
+                comment=comment
+            )
+        
+        @self.server.tool("mark_false_positive")
+        async def mark_false_positive(
+            alert_id: str,
+            reason: str
+        ) -> bool:
+            """Mark alert as false positive"""
+            return await self.alert_handlers.mark_false_positive(
+                alert_id=alert_id,
+                reason=reason
+            )
+        
+        # Case management tools
+        @self.server.tool("create_case_from_alert")
+        async def create_case_from_alert(
+            alert_id: str,
+            case_title: str = None,
+            priority: str = "high"
+        ) -> Dict[str, Any]:
+            """Create new case and link alert"""
+            return await self.case_handlers.create_case_from_alert(
+                alert_id=alert_id,
+                case_title=case_title,
+                priority=priority
+            )
+        
+        @self.server.tool("add_case_note")
+        async def add_case_note(
+            case_id: str,
+            note: str
+        ) -> bool:
+            """Add analyst note to case"""
+            return await self.case_handlers.add_case_note(
+                case_id=case_id,
+                note=note
+            )
+        
+        @self.server.tool("get_case_details")
+        async def get_case_details(case_id: str) -> Dict[str, Any]:
+            """Get case details with all notes and alerts"""
+            return await self.case_handlers.get_case_details(case_id)
+        
+        # Enrichment tools
+        @self.server.tool("enrich_with_external_sources")
+        async def enrich_with_external_sources(
+            ip: str = None,
+            hash: str = None,
+            domain: str = None,
+            url: str = None
+        ) -> Dict[str, Any]:
+            """Get threat intelligence from external APIs"""
+            return await self.enrichment_handlers.enrich_iocs(
+                ip=ip,
+                hash=hash,
+                domain=domain,
+                url=url
+            )
+        
+        # Statistics tools
+        @self.server.tool("get_alert_statistics")
+        async def get_alert_statistics(time_range: str = "24h") -> Dict[str, Any]:
+            """Get aggregated stats for decision making"""
+            return await self.alert_handlers.get_alert_statistics(time_range)
+        
+        # Health check
+        @self.server.tool("health_check")
+        async def health_check() -> Dict[str, bool]:
+            """Check system health"""
+            return await self.alert_handlers.health_check()
+    
+    async def run(self):
+        """Start MCP server"""
+        try:
+            logger.info("Starting MCP Security Server...")
+            await self.server.start()
+        finally:
+            await self.elastic.close()
+```
+
+### mcp_adapter/handlers/alert_handlers.py
+
+```python
+# mcp_adapter/handlers/alert_handlers.py
+
+from typing import List, Dict, Any, Optional
+from core.services.elasticsearch_client import ElasticsearchClient
+from core.services.aggregator import EnrichmentAggregator
+import logging
+
+logger = logging.getLogger(__name__)
+
+class AlertHandlers:
+    """MCP handlers for alert operations"""
+    
+    def __init__(
+        self,
+        elastic_client: ElasticsearchClient,
+        aggregator: EnrichmentAggregator
+    ):
+        self.elastic = elastic_client
+        self.aggregator = aggregator
+    
+    async def list_alerts(
+        self,
+        time_range: str,
+        severity: List[str],
+        status: str,
+        limit: int
+    ) -> List[Dict[str, Any]]:
+        """List alerts with filters"""
+        try:
+            alerts = await self.elastic.get_alerts(
+                time_range=time_range,
+                severity=severity,
+                status=status,
+                limit=limit
+            )
+            return alerts
+        except Exception as e:
+            logger.error(f"Error listing alerts: {e}")
+            raise
+    
+    async def get_alert_details(self, alert_id: str) -> Dict[str, Any]:
+        """Get full alert details with enrichment"""
+        try:
+            alert = await self.elastic.get_alert_by_id(alert_id)
+            
+            # Automatically enrich if risk score is high
+            if alert.get("risk_score", 0) > 60:
+                alert = await self.aggregator.enrich_alert(alert)
+            
+            return alert
+        except Exception as e:
+            logger.error(f"Error getting alert details: {e}")
+            raise
+    
+    async def update_alert_status(
+        self,
+        alert_ids: List[str],
+        new_status: str,
+        comment: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Update alert status"""
+        try:
+            result = await self.elastic.update_alert_status(
+                alert_ids=alert_ids,
+                status=new_status,
+                comment=comment
+            )
+            return result
+        except Exception as e:
+            logger.error(f"Error updating alert status: {e}")
+            raise
+    
+    async def mark_false_positive(
+        self,
+        alert_id: str,
+        reason: str
+    ) -> bool:
+        """Mark alert as false positive"""
+        try:
+            return await self.elastic.add_alert_tag(
+                alert_id=alert_id,
+                tag="false-positive",
+                metadata={"reason": reason}
+            )
+        except Exception as e:
+            logger.error(f"Error marking false positive: {e}")
+            raise
+    
+    async def get_alert_statistics(self, time_range: str) -> Dict[str, Any]:
+        """Get alert statistics"""
+        try:
+            stats = await self.elastic.get_alert_statistics(time_range)
+            
+            # Identify noisy rules
+            noisy_rules = [
+                rule["rule"] for rule in stats.get("top_rules", [])
+                if rule["count"] > 50
+            ]
+            
+            stats["noisy_rules"] = noisy_rules
+            stats["recommendation"] = (
+                f"{len(noisy_rules)} rules are generating high volume"
+            )
+            
+            return stats
+        except Exception as e:
+            logger.error(f"Error getting alert statistics: {e}")
+            raise
+    
+    async def health_check(self) -> Dict[str, bool]:
+        """Health check for all services"""
+        elastic_ok = await self.elastic.health_check()
+        
+        return {
+            "elasticsearch": elastic_ok,
+            "aggregator": True  # Could implement aggregator health check
+        }
+```
+
+---
+
+## 3. REST API Adapter (Bağımsız Sunucu)
+
+### rest_api/app.py
+
+```python
+# rest_api/app.py
+
+from fastapi import FastAPI, Depends, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
+import logging
+
+from core.services.elasticsearch_client import ElasticsearchClient
+from core.services.aggregator import EnrichmentAggregator
+from core.config.settings import Settings
+from rest_api.routers import alerts, cases, enrichment
+from rest_api.dependencies import get_elastic_client, get_aggregator
+
+logger = logging.getLogger(__name__)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan manager for FastAPI"""
+    # Startup
+    logger.info("Starting REST API Server...")
+    app.state.elastic_client = ElasticsearchClient()
+    app.state.aggregator = EnrichmentAggregator(Settings())
+    
+    yield
+    
+    # Shutdown
+    logger.info("Shutting down REST API Server...")
+    await app.state.elastic_client.close()
+
+# Create FastAPI app
+app = FastAPI(
+    title="SOC L1 AI Agent API",
+    description="REST API for security operations automation",
+    version="1.0.0",
+    lifespan=lifespan
+)
+
+# CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Include routers
+app.include_router(alerts.router, prefix="/api/v1/alerts", tags=["alerts"])
+app.include_router(cases.router, prefix="/api/v1/cases", tags=["cases"])
+app.include_router(enrichment.router, prefix="/api/v1/enrichment", tags=["enrichment"])
+
+@app.get("/")
+async def root():
+    return {
+        "name": "SOC L1 AI Agent API",
+        "version": "1.0.0",
+        "endpoints": {
+            "alerts": "/api/v1/alerts",
+            "cases": "/api/v1/cases",
+            "enrichment": "/api/v1/enrichment"
+        }
+    }
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint"""
+    elastic_client = app.state.elastic_client
+    elastic_ok = await elastic_client.health_check()
+    
+    return {
+        "status": "healthy" if elastic_ok else "unhealthy",
+        "services": {
+            "elasticsearch": elastic_ok
+        }
+    }
+```
+
+### rest_api/routers/alerts.py
+
+```python
+# rest_api/routers/alerts.py
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import List, Optional
+from pydantic import BaseModel
+
+from core.services.elasticsearch_client import ElasticsearchClient
+from core.services.aggregator import EnrichmentAggregator
+from rest_api.dependencies import get_elastic_client, get_aggregator
+from rest_api.schemas.api_schemas import (
+    AlertListResponse,
+    AlertDetailResponse,
+    AlertStatusUpdate,
+    AlertStatisticsResponse
+)
+
+router = APIRouter()
+
+@router.get("/", response_model=List[AlertListResponse])
+async def list_alerts(
+    time_range: str = Query("24h", description="Time range (e.g., 24h, 7d)"),
+    severity: Optional[List[str]] = Query(None, description="Filter by severity"),
+    status: str = Query("open", description="Filter by status"),
+    limit: int = Query(50, ge=1, le=200, description="Limit results"),
+    elastic_client: ElasticsearchClient = Depends(get_elastic_client)
+):
+    """List alerts with filters"""
+    try:
+        alerts = await elastic_client.get_alerts(
+            time_range=time_range,
+            severity=severity,
+            status=status,
+            limit=limit
+        )
+        return alerts
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/{alert_id}", response_model=AlertDetailResponse)
+async def get_alert_details(
+    alert_id: str,
+    enrich: bool = Query(True, description="Enable enrichment"),
+    elastic_client: ElasticsearchClient = Depends(get_elastic_client),
+    aggregator: EnrichmentAggregator = Depends(get_aggregator)
+):
+    """Get full alert details with optional enrichment"""
+    try:
+        alert = await elastic_client.get_alert_by_id(alert_id)
+        
+        if enrich and alert.get("risk_score", 0) > 60:
+            alert = await aggregator.enrich_alert(alert)
+        
+        return alert
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=f"Alert not found: {str(e)}")
+
+@router.post("/{alert_id}/status")
+async def update_alert_status(
+    alert_id: str,
+    update: AlertStatusUpdate,
+    elastic_client: ElasticsearchClient = Depends(get_elastic_client)
+):
+    """Update alert workflow status"""
+    try:
+        result = await elastic_client.update_alert_status(
+            alert_ids=[alert_id],
+            status=update.status,
+            comment=update.comment
+        )
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/{alert_id}/tag")
+async def add_alert_tag(
+    alert_id: str,
+    tag: str = Query(..., description="Tag to add"),
+    metadata: Optional[dict] = None,
+    elastic_client: ElasticsearchClient = Depends(get_elastic_client)
+):
+    """Add tag to alert"""
+    try:
+        result = await elastic_client.add_alert_tag(
+            alert_id=alert_id,
+            tag=tag,
+            metadata=metadata
+        )
+        return {"success": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/statistics/", response_model=AlertStatisticsResponse)
+async def get_alert_statistics(
+    time_range: str = Query("24h", description="Time range"),
+    elastic_client: ElasticsearchClient = Depends(get_elastic_client)
+):
+    """Get alert statistics"""
+    try:
+        stats = await elastic_client.get_alert_statistics(time_range)
+        return stats
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+```
+
+### rest_api/schemas/api_schemas.py
+
+```python
+# rest_api/schemas/api_schemas.py
 
 from pydantic import BaseModel
+from typing import Optional, List, Dict, Any
 from datetime import datetime
-from typing import List, Optional, Dict, Any
 
-class Alert(BaseModel):
+class AlertListResponse(BaseModel):
+    id: str
+    rule_name: str
+    severity: str
+    risk_score: int
+    timestamp: datetime
+    source_ip: Optional[str]
+    destination_ip: Optional[str]
+    workflow_status: str
+
+class AlertDetailResponse(BaseModel):
     id: str
     rule_id: str
     rule_name: str
-    severity: str  # critical, high, medium, low
+    severity: str
     risk_score: int
-    workflow_status: str  # open, acknowledged, closed
+    workflow_status: str
     timestamp: datetime
     source_ip: Optional[str]
     destination_ip: Optional[str]
@@ -875,240 +1629,273 @@ class Alert(BaseModel):
     domain: Optional[str]
     url: Optional[str]
     message: Optional[str]
-    
-    @classmethod
-    def from_elasticsearch(cls, hit: dict):
-        source = hit["_source"]
-        return cls(
-            id=hit["_id"],
-            rule_id=source.get("kibana.alert.rule.rule_id"),
-            rule_name=source.get("kibana.alert.rule.name"),
-            severity=source.get("kibana.alert.severity"),
-            risk_score=source.get("kibana.alert.risk_score", 0),
-            workflow_status=source.get("kibana.alert.workflow_status", "open"),
-            timestamp=source.get("@timestamp"),
-            source_ip=source.get("source", {}).get("ip"),
-            destination_ip=source.get("destination", {}).get("ip"),
-            source_port=source.get("source", {}).get("port"),
-            destination_port=source.get("destination", {}).get("port"),
-            user_name=source.get("user", {}).get("name"),
-            host_name=source.get("host", {}).get("name"),
-            file_hash=source.get("file", {}).get("hash", {}).get("sha256"),
-            domain=source.get("domain", {}).get("name"),
-            url=source.get("url", {}).get("full"),
-            message=source.get("message")
-        )
-
-class AlertDetail(Alert):
     full_payload: Dict[str, Any]
-    related_events: List[Dict[str, Any]]
     enrichment: Optional[Dict[str, Any]]
     aggregated_risk: Optional[int]
     intel_tags: Optional[List[str]]
-    
-    @classmethod
-    def from_elasticsearch(cls, result: dict):
-        source = result["_source"]
-        base = Alert.from_elasticsearch(result)
-        return cls(
-            **base.dict(),
-            full_payload=source,
-            related_events=[]  # Would need separate query
-        )
 
-class BulkUpdateResult(BaseModel):
+class AlertStatusUpdate(BaseModel):
+    status: str  # open, acknowledged, closed
+    comment: Optional[str] = None
+
+class AlertStatisticsResponse(BaseModel):
     total: int
-    failed: bool
-    failed_count: Optional[int]
-    success_count: Optional[int]
-```
+    by_severity: Dict[str, int]
+    top_rules: List[Dict[str, Any]]
+    top_source_ips: List[Dict[str, Any]]
+    noisy_rules: Optional[List[str]]
+    recommendation: Optional[str]
 
-```python
-# mcp_server/models/case.py
+class CaseCreate(BaseModel):
+    alert_id: str
+    title: Optional[str] = None
+    priority: str = "high"
 
-from pydantic import BaseModel
-from datetime import datetime
-from typing import List, Optional
-
-class Case(BaseModel):
+class CaseResponse(BaseModel):
     id: str
     title: str
     description: str
-    severity: str  # low, medium, high, critical
-    status: str  # open, in-progress, closed
+    severity: str
+    status: str
     created_at: datetime
     updated_at: datetime
     tags: List[str]
     alert_ids: List[str]
-    notes: List[dict]
-    
-    @classmethod
-    def from_elasticsearch(cls, data: dict):
-        return cls(
-            id=data["id"],
-            title=data["title"],
-            description=data["description"],
-            severity=data.get("severity", "medium"),
-            status=data.get("status", "open"),
-            created_at=data.get("created_at"),
-            updated_at=data.get("updated_at"),
-            tags=data.get("tags", []),
-            alert_ids=data.get("alerts", []),
-            notes=data.get("notes", [])
-        )
-```
 
-```python
-# mcp_server/models/enrichment.py
+class EnrichmentRequest(BaseModel):
+    ip: Optional[str] = None
+    hash: Optional[str] = None
+    domain: Optional[str] = None
+    url: Optional[str] = None
 
-from pydantic import BaseModel
-from typing import Optional, Dict, Any
-
-class EnrichmentResult(BaseModel):
-    source: str
-    query: str
-    data: Dict[str, Any]
-    is_malicious: Optional[bool]
-    confidence: Optional[int]
-    error: Optional[str]
+class EnrichmentResponse(BaseModel):
+    results: Dict[str, Any]
+    risk_score: Optional[int]
+    tags: Optional[List[str]]
 ```
 
 ---
 
-## 6. Configuration (config/settings.py)
+## 4. Docker Configuration
 
-```python
-# config/settings.py
+### docker/docker-compose.yml
 
-import os
-from pydantic_settings import BaseSettings
+```yaml
+version: '3.8'
 
-class Settings(BaseSettings):
-    # Elasticsearch
-    ELASTICSEARCH_URL: str = os.getenv("ELASTICSEARCH_URL", "https://localhost:9200")
-    ELASTICSEARCH_API_KEY: str = os.getenv("ELASTICSEARCH_API_KEY")
-    
-    # AbuseIPDB
-    ABUSEIPDB_API_KEY: str = os.getenv("ABUSEIPDB_API_KEY")
-    ABUSEIPDB_RATE_LIMIT: int = 60  # calls per minute
-    
-    # VirusTotal
-    VIRUSTOTAL_API_KEY: str = os.getenv("VIRUSTOTAL_API_KEY")
-    VIRUSTOTAL_RATE_LIMIT: int = 4  # calls per minute (free tier)
-    
-    # GreyNoise (optional)
-    GREYNOISE_API_KEY: str = os.getenv("GREYNOISE_API_KEY", "")
-    
-    # General
-    REQUEST_TIMEOUT: int = 30
-    MAX_RETRIES: int = 3
-    CACHE_TTL: int = 300  # 5 minutes
-    
-    class Config:
-        env_file = ".env"
+services:
+  # MCP Server
+  mcp-server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.mcp
+    environment:
+      - ELASTICSEARCH_URL=${ELASTICSEARCH_URL}
+      - ELASTICSEARCH_API_KEY=${ELASTICSEARCH_API_KEY}
+      - ABUSEIPDB_API_KEY=${ABUSEIPDB_API_KEY}
+      - VIRUSTOTAL_API_KEY=${VIRUSTOTAL_API_KEY}
+      - GREYNOISE_API_KEY=${GREYNOISE_API_KEY}
+    ports:
+      - "8000:8000"
+    networks:
+      - soc-network
+    restart: unless-stopped
 
-settings = Settings()
+  # REST API Server
+  rest-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.rest
+    environment:
+      - ELASTICSEARCH_URL=${ELASTICSEARCH_URL}
+      - ELASTICSEARCH_API_KEY=${ELASTICSEARCH_API_KEY}
+      - ABUSEIPDB_API_KEY=${ABUSEIPDB_API_KEY}
+      - VIRUSTOTAL_API_KEY=${VIRUSTOTAL_API_KEY}
+      - GREYNOISE_API_KEY=${GREYNOISE_API_KEY}
+    ports:
+      - "8001:8000"
+    networks:
+      - soc-network
+    restart: unless-stopped
+
+networks:
+  soc-network:
+    driver: bridge
+```
+
+### docker/Dockerfile.mcp
+
+```dockerfile
+# docker/Dockerfile.mcp
+
+FROM python:3.10-slim
+
+WORKDIR /app
+
+# Install core dependencies
+COPY requirements/core.txt .
+COPY requirements/mcp.txt .
+RUN pip install --no-cache-dir -r core.txt -r mcp.txt
+
+# Copy source code
+COPY core/ ./core/
+COPY mcp_adapter/ ./mcp_adapter/
+COPY config/ ./config/
+COPY .env ./
+
+# Run MCP server
+CMD ["python", "-m", "mcp_adapter.server"]
+```
+
+### docker/Dockerfile.rest
+
+```dockerfile
+# docker/Dockerfile.rest
+
+FROM python:3.10-slim
+
+WORKDIR /app
+
+# Install core and REST API dependencies
+COPY requirements/core.txt .
+COPY requirements/rest_api.txt .
+RUN pip install --no-cache-dir -r core.txt -r rest_api.txt
+
+# Copy source code
+COPY core/ ./core/
+COPY rest_api/ ./rest_api/
+COPY config/ ./config/
+COPY .env ./
+
+# Run REST API server
+CMD ["uvicorn", "rest_api.app:app", "--host", "0.0.0.0", "--port", "8000"]
 ```
 
 ---
 
-## 7. Main Entry Point (main.py)
+## 5. Setup Scripts
+
+### scripts/setup_mcp.py
 
 ```python
-# main.py
+# scripts/setup_mcp.py
 
 import asyncio
 import logging
-from mcp_server.server import MCPSecurityServer
+from mcp_adapter.server import MCPSecurityServer
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
 
 async def main():
     server = MCPSecurityServer()
-    
-    logger.info("Starting SOC L1 AI Agent MCP Server...")
-    
-    try:
-        await server.run()
-    except KeyboardInterrupt:
-        logger.info("Shutting down server...")
-    except Exception as e:
-        logger.error(f"Server error: {e}")
-        raise
+    await server.run()
 
 if __name__ == "__main__":
     asyncio.run(main())
 ```
 
----
-
-## 8. MCP Tool Definition Format
-
-MCP sunucusu, her tool'u şu formatta tanımlamalıdır:
+### scripts/setup_rest_api.py
 
 ```python
-# MCP tool definition schema
-{
-    "name": "list_alerts",
-    "description": "Get alerts from Elasticsearch Security with filtering options",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "time_range": {
-                "type": "string",
-                "description": "Time range: 1h, 12h, 24h, 7d",
-                "default": "24h"
-            },
-            "severity": {
-                "type": "array",
-                "items": {"type": "string", "enum": ["critical", "high", "medium", "low"]},
-                "description": "Filter by severity levels",
-                "default": ["critical", "high"]
-            },
-            "status": {
-                "type": "string",
-                "enum": ["open", "acknowledged", "closed"],
-                "description": "Filter by workflow status",
-                "default": "open"
-            },
-            "limit": {
-                "type": "integer",
-                "description": "Maximum number of alerts to return",
-                "default": 50,
-                "minimum": 1,
-                "maximum": 200
-            }
-        }
-    },
-    "output_schema": {
-        "type": "array",
-        "items": {
-            "type": "object",
-            "properties": {
-                "id": {"type": "string"},
-                "rule_name": {"type": "string"},
-                "severity": {"type": "string"},
-                "risk_score": {"type": "integer"},
-                "timestamp": {"type": "string", "format": "date-time"},
-                "source_ip": {"type": "string"}
-            }
-        }
-    }
-}
+# scripts/setup_rest_api.py
+
+import uvicorn
+
+if __name__ == "__main__":
+    uvicorn.run(
+        "rest_api.app:app",
+        host="0.0.0.0",
+        port=8001,
+        reload=True,
+        log_level="info"
+    )
 ```
 
 ---
 
-## Bu Tasarımın Avantajları
+## 6. Requirements
 
-1. **Modülerlik**: Her servis (Elasticsearch, AbuseIPDB, VT) ayrı katmanda, kolay test ve bakım
-2. **Paralel Çalışma**: Dış API sorguları `asyncio.gather` ile eşzamanlı çalışır, toplam süreyi azaltır
-3. **Cache Katmanı**: Aynı IP/hash tekrar sorgulanırsa cache'den döner, API kotasından tasarruf
-4. **Rate Limiting**: Her API'nin kotasına göre semaphore ile sınırlama
-5. **Retry & Timeout**: 3 deneme, exponential backoff, 30 sn timeout
-6. **Hata Yönetimi**: API hataları alert'i düşürmez, sadece o kısım "unavailable" olarak işaretlenir
-7. **Risk Aggregation**: Birden çok kaynaktan gelen veriyi tek bir risk skorunda birleştirir
-8. **Intel Tags**: Otomatik etiketleme ile hızlı triyaj (ör. "vt-malicious", "abuseipdb-high-confidence")
+### requirements/core.txt
 
-Bu yapıyla AI Agent, **tek bir MCP çağrısıyla** bir alarmı alıp, tüm dış kaynaklardan zenginleştirip, risk skorunu hesaplayıp, durum güncellemesi yapabilir.
+```
+aiohttp==3.9.0
+pydantic==2.4.2
+pydantic-settings==2.0.3
+python-dotenv==1.0.0
+tenacity==8.2.3
+cachetools==5.3.1
+```
+
+### requirements/mcp.txt
+
+```
+mcp==0.1.0
+```
+
+### requirements/rest_api.txt
+
+```
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+python-multipart==0.0.6
+```
+
+---
+
+## 7. Kullanım Örnekleri
+
+### MCP Server Kullanımı
+
+```python
+# MCP client örneği
+from mcp import Client
+
+client = Client("localhost:8000")
+
+# Alert listele
+alerts = await client.call_tool("list_alerts", {
+    "time_range": "24h",
+    "severity": ["critical", "high"],
+    "limit": 10
+})
+
+# Alert detayı
+alert_detail = await client.call_tool("get_alert_details", {
+    "alert_id": alerts[0]["id"]
+})
+
+# Enrichment
+enrichment = await client.call_tool("enrich_with_external_sources", {
+    "ip": "8.8.8.8"
+})
+```
+
+### REST API Kullanımı
+
+```python
+# REST API örneği
+import requests
+
+# Alert listele
+response = requests.get(
+    "http://localhost:8001/api/v1/alerts",
+    params={
+        "time_range": "24h",
+        "severity": ["critical", "high"],
+        "limit": 10
+    }
+)
+alerts = response.json()
+
+# Alert detayı
+alert_detail = requests.get(
+    f"http://localhost:8001/api/v1/alerts/{alerts[0]['id']}",
+    params={"enrich": True}
+).json()
+
+# Enrichment
+enrichment = requests.post(
+    "http://localhost:8001/api/v1/enrichment",
+    json={"ip": "8.8.8.8"}
+).json()
+```
