@@ -1,1 +1,13 @@
-{}
+{
+  "promptDelete": false,
+  "vimMode": true,
+  "defaultViewMode": "preview",
+  "strictLineBreaks": false,
+  "readableLineLength": false,
+  "foldHeading": true,
+  "foldIndent": true,
+  "showLineNumber": true,
+  "showIndentGuide": true,
+  "rightToLeft": false,
+  "spellcheck": false
+}
