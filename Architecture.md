@@ -1,1 +1,1 @@
-![soc-agent.png]
+![SOC Agent Diagram](soc-agent.png)
