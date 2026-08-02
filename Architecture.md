@@ -1,1 +1,1 @@
-![[soc-agent.png]]
+![soc-agent.png]
