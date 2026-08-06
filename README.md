@@ -17,6 +17,7 @@ Mimari ve tasarım dokümanları:
 
 | Dosya | Açıklama |
 |-------|----------|
+| [Architecture.md](Architecture.md) | Mimari genel bakış diyagramı ([soc-agent.png](soc-agent.png)) |
 | [design/design-chart.excalidraw.md](design/design-chart.excalidraw.md) | Mimari diyagram (Excalidraw) |
 | [design/mcp-pseudo-code.md](design/mcp-pseudo-code.md) | MCP sunucusu + REST API spesifikasyonu (yetkili doküman) |
 | [design/temel-yetkinlikler.md](design/temel-yetkinlikler.md) | Agent yetkinlikleri — SOC L1 analist rolü |
