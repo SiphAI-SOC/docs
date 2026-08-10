@@ -1,10 +1,11 @@
-# seek-soc-docs
+# SipHAI
 
-**SeekSOC** projesinin Obsidian vault reposu. SOC L1 AI agent projesinin eğitim materyalleri, mimari tasarım dokümanları ve spesifikasyonlarını içerir.
+**SiphAI** projesinin Obsidian vault reposu. SOC L1 AI agent projesinin eğitim materyalleri, mimari tasarım dokümanları ve spesifikasyonlarını içerir.
 
 ## İçerik
 
 ### 📚 Eğitim (Training)
+
 Ekibin öğrenme süreci için hazırlanan materyaller:
 
 | Dosya | Açıklama |
@@ -13,10 +14,11 @@ Ekibin öğrenme süreci için hazırlanan materyaller:
 | [training/pydantic-guide.md](training/pydantic-guide.md) | Pydantic + Elasticsearch kodlama kılavuzu (Salı–Perşembe, 4 gün) |
 
 ### 🏗️ Tasarım (Design)
+
 Mimari ve tasarım dokümanları:
 
 | Dosya | Açıklama |
-|-------|----------|
+| ------- | ---------- |
 | [Architecture.md](Architecture.md) | Mimari genel bakış diyagramı ([soc-agent.png](soc-agent.png)) |
 | [design/design-chart.excalidraw.md](design/design-chart.excalidraw.md) | Mimari diyagram (Excalidraw) |
 | [design/mcp-pseudo-code.md](design/mcp-pseudo-code.md) | MCP sunucusu + REST API spesifikasyonu (yetkili doküman) |
