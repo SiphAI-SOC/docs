@@ -20,13 +20,13 @@ Mimari ve tasarım dokümanları:
 | Dosya | Açıklama |
 | ------- | ---------- |
 | [Architecture.md](Architecture.md) | Mimari genel bakış diyagramı ([soc-agent.png](soc-agent.png)) |
-| [design/design-chart.excalidraw.md](design/design-chart.excalidraw.md) | Mimari diyagram (Excalidraw) |
-| [design/mcp-pseudo-code.md](design/mcp-pseudo-code.md) | MCP sunucusu + REST API spesifikasyonu (yetkili doküman) |
+| [design/design-chart.excalidraw.md](software-design.excalidraw.md) | Mimari diyagram (Excalidraw) |
+| [design/mcp-pseudo-code.md](mcp-pseudo-code.md) | MCP sunucusu + REST API spesifikasyonu (yetkili doküman) |
 | [design/temel-yetkinlikler.md](design/temel-yetkinlikler.md) | Agent yetkinlikleri — SOC L1 analist rolü |
 | [design/response-codes.md](design/response-codes.md) | HTTP response code referansı |
 
 ## Önemli Notlar
 
-- `design/mcp-pseudo-code.md` **yetkili spesifikasyondur**. Diyagramdaki LangChain AI Agent katmanı kapsam dışıdır (bkz. [design-chart.excalidraw.md](design/design-chart.excalidraw.md)).
+- `design/mcp-pseudo-code.md` **yetkili spesifikasyondur**. Diyagramdaki LangChain AI Agent katmanı kapsam dışıdır (bkz. [design-chart.excalidraw.md](software-design.excalidraw.md)).
 - Eğitim materyalleri `sky-lab-ai-soc` kod reposunu referans alır; bu vault yalnızca dokümantasyondur.
 - `.obsidian/` (Obsidian konfigürasyonu ve plugin'leri) versiyon kontrolüne dahil değildir.
