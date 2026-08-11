@@ -268,7 +268,7 @@ def test_incoming_alarm_optional_raw_log():
 ### Adım 4: Çalıştır ve Debug (15 min)
 
 ```bash
-cd sky-lab-ai-soc
+cd siphai-soc
 
 # 1. Model'i manual test et
 python src/models/incoming_alarm.py
@@ -799,7 +799,7 @@ A: `pytest` yüklu mü? `pip install pytest`
 
 ```bash
 # Hızlı demo repo
-cd sky-lab-ai-soc
+cd siphai-soc
 
 # 1. Tüm testler
 pytest tests/ -v --tb=short
