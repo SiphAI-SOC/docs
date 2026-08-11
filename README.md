@@ -1,32 +1,30 @@
 # SipHAI
 
-**SiphAI** projesinin Obsidian vault reposu. SOC L1 AI agent projesinin eğitim materyalleri, mimari tasarım dokümanları ve spesifikasyonlarını içerir.
+The Obsidian vault repository for the **SipHAI** project. Contains training materials, architectural design documents, and specifications for the SOC L1 AI agent project.
 
-## İçerik
+## What Is This?
 
-### 📚 Eğitim (Training)
+This repository contains documentation only; no code lives here. Code is developed in the `siphai-soc/siphai-soc` repository under the `siphai-soc` organization, and this vault references that code.
 
-Ekibin öğrenme süreci için hazırlanan materyaller:
+## Structure
 
-| Dosya | Açıklama |
-|-------|----------|
-| [training/elastic-crash-course.md](training/elastic-crash-course.md) | Elasticsearch crash course — 90 dakikalık tüm ekip eğitimi |
-| [training/pydantic-guide.md](training/pydantic-guide.md) | Pydantic + Elasticsearch kodlama kılavuzu (Salı–Perşembe, 4 gün) |
+Folders are organized by content type. When adding new documents, follow the rules below:
 
-### 🏗️ Tasarım (Design)
+| Folder | Contents |
+|--------|----------|
+| `design/` | Architecture, design, and development environment decisions; specifications |
+| `training/` | Training materials prepared for the team's learning process |
 
-Mimari ve tasarım dokümanları:
+- If a suitable subfolder exists for the topic, place the document there.
+- If a new topic requires creating a subfolder, the folder name should clearly reflect its contents.
+- Documents are grouped under the topic they belong to; the root directory is reserved for vault-wide files only.
 
-| Dosya | Açıklama |
-| ------- | ---------- |
-| [Architecture.md](Architecture.md) | Mimari genel bakış diyagramı ([soc-agent.png](soc-agent.png)) |
-| [design/design-chart.excalidraw.md](software-design.excalidraw.md) | Mimari diyagram (Excalidraw) |
-| [design/mcp-pseudo-code.md](mcp-pseudo-code.md) | MCP sunucusu + REST API spesifikasyonu (yetkili doküman) |
-| [design/temel-yetkinlikler.md](design/temel-yetkinlikler.md) | Agent yetkinlikleri — SOC L1 analist rolü |
-| [design/response-codes.md](design/response-codes.md) | HTTP response code referansı |
+## Authoritative Sources
 
-## Önemli Notlar
+- `design/software/mcp-pseudo-code.md` is the **authoritative document** for the MCP server + REST API specification. The LangChain AI Agent layer in the architecture diagram is out of scope.
+- If a document conflicts with the specification, the authoritative document prevails.
 
-- `design/mcp-pseudo-code.md` **yetkili spesifikasyondur**. Diyagramdaki LangChain AI Agent katmanı kapsam dışıdır (bkz. [design-chart.excalidraw.md](software-design.excalidraw.md)).
-- Eğitim materyalleri `sky-lab-ai-soc` kod reposunu referans alır; bu vault yalnızca dokümantasyondur.
-- `.obsidian/` (Obsidian konfigürasyonu ve plugin'leri) versiyon kontrolüne dahil değildir.
+## Important Notes
+
+- `.obsidian/` (Obsidian configuration and plugins) is not tracked in version control.
+- Development environment decisions are kept under `design/development/`.
