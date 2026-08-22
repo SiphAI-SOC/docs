@@ -46,19 +46,27 @@ alert = await provider.get_alert_by_id("<kibana.alert.uuid>")
 
 ## Testler
 
-`tests/core/interfaces/test_alert_provider.py` — `es_service.client.search` mock'lanarak (gerçek ES'e çağrı yok):
+`tests/core/interfaces/test_alert_provider.py`, iki katman:
 
+**Unit (8 test, varsayılan `uv run pytest` koşusunda çalışır)** — `es_service.client.search` mock'lanır, gerçek ES'e çağrı gitmez:
 - `search_alerts`: filtresiz `match_all`, severity/status/time-range term+range filtreleri, KQL'in `must` clause'una eklenmesi, sayfalama (`from_` hesabı), hit → alert düzleştirme
 - `get_alert_by_id`: bulundu/bulunamadı, `ids` query kullanıldığının doğrulanması (wildcard `get()` yerine)
+
+**Integration (3 test, `@pytest.mark.integration`, varsayılan koşuda `tests/core/interfaces/conftest.py` tarafından otomatik atlanır)** — `get_settings()` ile gerçek `.env`'den bağlanıp, gerçek `.alerts-*` cluster'ına karşı çalışır (Faruk'un telegram testlerindeki aynı skip-unless-marker pattern'i):
+- `search_alerts` gerçek cluster'dan dönen response'un beklenen şekilde olduğunu doğrular (`total`/`alerts`/`page`/`page_size`)
+- `get_alert_by_id`, gerçek aramadan alınan bir `_id` ile eşleşen alert'i buluyor mu, uydurma id ile `None` dönüyor mu doğrular (cluster boşsa `skip`)
 
 Çalıştırma:
 
 ```bash
-uv run pytest tests/core/interfaces/test_alert_provider.py -v
+uv run pytest tests/core/interfaces/test_alert_provider.py -v              # sadece unit (8)
+uv run pytest tests/core/interfaces/test_alert_provider.py -v -m integration  # sadece gerçek ES (3)
 ```
+
+Integration testler için `.env`'de `ELASTICSEARCH_HOST` + auth (`ELASTICSEARCH_API_KEY` veya USERNAME/PASSWORD) dolu, cluster erişilebilir olmalı.
 
 ## Bilinen sınırlamalar
 
 - Yetkisiz/yanlış index privilege'ı durumunda ES hata fırlatmaz, sessizce boş sonuç döner — çağıran taraf bunu ayırt edemez
 - `_build_query`'nin kendisi ayrıca birim test edilmedi, davranışı `search_alerts` üzerinden dolaylı doğrulandı
-- Gerçek Kibana bağlantısına karşı entegrasyon testi yok (bu görevin kapsamı dışında, `-m integration` marker'ı projede henüz tanımlı değil)
+- Integration testler gerçek/paylaşılan cluster'a bağlanıyor — CI'da veya ES erişimi olmayan bir makinede `-m integration` ile çalıştırılırsa `.env` eksikse bağlantı hatasıyla patlar (skip değil, fail)
