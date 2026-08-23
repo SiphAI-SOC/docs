@@ -48,8 +48,8 @@ alert = await provider.get_alert_by_id("<kibana.alert.uuid>")
 
 `tests/core/interfaces/test_alert_provider.py`, iki katman:
 
-**Unit (8 test, varsayılan `uv run pytest` koşusunda çalışır)** — `es_service.client.search` mock'lanır, gerçek ES'e çağrı gitmez:
-- `search_alerts`: filtresiz `match_all`, severity/status/time-range term+range filtreleri, KQL'in `must` clause'una eklenmesi, sayfalama (`from_` hesabı), hit → alert düzleştirme
+**Unit (9 test, varsayılan `uv run pytest` koşusunda çalışır)** — `es_service.client.search` mock'lanır, gerçek ES'e çağrı gitmez:
+- `search_alerts`: filtresiz `match_all`, severity/status/time-range term+range filtreleri, KQL'in `must` clause'una eklenmesi, KQL + filtre kombinasyonu (`bool` içinde hem `filter` hem `must` dolu), sayfalama (`from_` hesabı), hit → alert düzleştirme
 - `get_alert_by_id`: bulundu/bulunamadı, `ids` query kullanıldığının doğrulanması (wildcard `get()` yerine)
 
 **Integration (3 test, `@pytest.mark.integration`, varsayılan koşuda `tests/core/interfaces/conftest.py` tarafından otomatik atlanır)** — `get_settings()` ile gerçek `.env`'den bağlanıp, gerçek `.alerts-*` cluster'ına karşı çalışır (Faruk'un telegram testlerindeki aynı skip-unless-marker pattern'i):
@@ -59,7 +59,7 @@ alert = await provider.get_alert_by_id("<kibana.alert.uuid>")
 Çalıştırma:
 
 ```bash
-uv run pytest tests/core/interfaces/test_alert_provider.py -v              # sadece unit (8)
+uv run pytest tests/core/interfaces/test_alert_provider.py -v              # sadece unit (9)
 uv run pytest tests/core/interfaces/test_alert_provider.py -v -m integration  # sadece gerçek ES (3)
 ```
 
@@ -68,5 +68,5 @@ Integration testler için `.env`'de `ELASTICSEARCH_HOST` + auth (`ELASTICSEARCH_
 ## Bilinen sınırlamalar
 
 - Yetkisiz/yanlış index privilege'ı durumunda ES hata fırlatmaz, sessizce boş sonuç döner — çağıran taraf bunu ayırt edemez
-- `_build_query`'nin kendisi ayrıca birim test edilmedi, davranışı `search_alerts` üzerinden dolaylı doğrulandı
+- `_build_query`'nin kendisi ayrıca birim test edilmedi, davranışı `search_alerts` üzerinden dolaylı doğrulandı (tüm dalları — filtresiz, sadece filtre, sadece KQL, KQL+filtre — kapsanıyor)
 - Integration testler gerçek/paylaşılan cluster'a bağlanıyor — CI'da veya ES erişimi olmayan bir makinede `-m integration` ile çalıştırılırsa `.env` eksikse bağlantı hatasıyla patlar (skip değil, fail)
