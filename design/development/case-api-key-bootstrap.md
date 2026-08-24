@@ -116,3 +116,23 @@ Unit testler için o eklentinin hiçbir işlevi yok; guard herkesi bu tuzağa ka
 - Farklı isimlerle elle oluşturulmuş eski key'ler temizlenmez, sadece `siphai-case-writer` isimliler yönetilir
 - Henüz lifespan'a bağlanmadı — çağrı sorumluluğu çağırandadır
 - CA cert verilmediyse `verify_certs=False` ile bağlanır (servisin önceden var olan davranışı, bu işle değişmedi)
+
+## Karar notu: gerçek security client metotları ve auth kısıtı (2026-08-24)
+
+Code review'da yakalanan ve canlı testte doğrulanan üç gerçek:
+
+### 1. Client metot seçimi
+
+- `query_api_keys(name=...)` 8.x Python client'ında **yoktur** — `name` filtresi `get_api_key` metodundadır.
+- `invalidate_api_keys` (çoğul) diye bir metot **hiç yoktur**; doğru olan `invalidate_api_key(ids=[...])` (tekil, liste alır).
+- Bu yüzden stale temizliği: `get_api_key(name=CASE_API_KEY_NAME, active_only=True)` ile sunucu tarafında süzülen aktif key listesi → kalanlara tek seferde `invalidate_api_key(ids=[...])`.
+- Testlerde mock `MagicMock(spec=SecurityClient)` ile gerçek yüzeye kilitlenir: var olmayan metot artık sessizce geçmez, testi `AttributeError` ile patlatır. Düz `MagicMock()` bu bug sınıfını görünmez kılar.
+- Not: spec'i `AsyncElasticsearch`'e değil `SecurityClient`'a veriyoruz çünkü `security` bir sınıf değil instance attribute'u — class-level spec meşru erişimi de bloklar.
+
+### 2. Auth modu kısıtı: API key ile oturumdan privileged key üretilemez
+
+`_build_client` önce `ELASTICSEARCH_API_KEY`'i kullanır. ES'te API key ile doğrulanmış oturumdan üretilen key **derived** sayılır ve rol descriptor'ı boş olmak zorundadır → yetkili case key üretimi `400 illegal_argument_exception` verir. Bootstrap/üretim adımı ancak **kullanıcı kimliğiyle** (basic auth) açılan oturumda çalışır.
+
+### 3. Erken dönüş yolu ölü anahtara kördür
+
+Early return, `.env`'deki değerin yalnızca *varlığını* görür, cluster'da *geçerli olduğunu* doğrulamaz — geçersiz key sessizce kullanılıp çalışma anında 401'e düşebilir. (Canlı testte tam olarak bu durum gözlendi.) Çözüm olarak erken dönüşte ucuz bir doğrulama çağrısı eklenmesi kararlaştırıld.
