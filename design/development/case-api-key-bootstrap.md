@@ -12,9 +12,12 @@ Neden ayrı key? Case yazmaları `.kibana` sistem index'lerine dokunur; ana bağ
 ensure_case_api_key() çağrıldı
 │
 ├─ 1. settings'te ELASTICSEARCH_CASE_API_KEY dolu mu?
-│     EVET → hiçbir şeye dokunma, mevcut değeri dön  ← idempotent davranış
+│     EVET → probe (_is_case_key_active): key'in kendisiyle
+│               security.authenticate() çağrılır
+│               ├─ GEÇERLİ  → dokunma, mevcut değeri dön ← ucuz yol (1 ağ çağrısı)
+│               └─ GEÇERSİZ → uyarı logla, aşağıdaki üretim akışına düş
 │
-└─ 2. HAYIR (bağlı client gerekir; connect()'ten sonra çağrılmalı):
+└─ 2. HAYIR / GEÇERSİZ (bağlı client gerekir; connect()'ten sonra çağrılmalı):
      ├─ 2a. Aynı isimli (siphai-case-writer) hâlâ geçerli eski key'leri sorgula
      │       ve geçersiz kıl (invalidate). Yetim key birikmesin.
      │       Bu adım best-effort'tur: hata alırsa sadece uyarı loglar,
@@ -88,16 +91,14 @@ Not: `.env` yolu **çalışma dizinine göre** (`Path(".env")`) çözümlenir �
 
 ## Testler
 
-`tests/integrations/elasticsearch/test_service_api_key.py` — 11 unit test (#27 konvansiyonu, `client.security` mock'lu, gerçek ES'e gitmez):
+`tests/integrations/elasticsearch/test_service_api_key.py` — 12 unit test (#27 konvansiyonu, `client.security` mock'lu, gerçek ES'e gitmez):
 
-- `TestEnsureCaseApiKey` (5): mevcut key early-return (hiçbir security çağrısı yok), üretim + rol descriptor doğrulaması + `.env` yazımı + runtime settings güncellemesi, stale key invalidation (zaten invalidated'a dokunmama), cleanup hatasına rağmen üretimin devamı, üretim hatasında exception + `.env`'e dokunmama
+- `TestEnsureCaseApiKey` (9): geçerli key early-return (hiçbir security çağrısı yok), **probe'un saklanan key'in kendisiyle kurulmasının argüman bazında teyidi**, geçersiz env değeri → temizlik + yeniden üretim, üretim + rol descriptor doğrulaması + `.env` yazımı + runtime settings güncellemesi, stale key invalidation, cleanup hatasına rağmen üretimin devamı, üretim hatasında exception + `.env`'e dokunmama, **API-key ana oturumda basic-auth bootstrap client kullanımı** (ana client'a dokunulmaz, geçici client kapanır), kullanıcı bilgisi yokken açık `RuntimeError`
 - `TestPersistEnvVar` (3): satır değiştirme (duplicate'siz, komşu satırlar korunur), eksik newline ile append, dosya yoksa oluşturma
 
 ```bash
-uv run pytest tests/integrations/elasticsearch -v              # hepsi (11)
+uv run pytest tests/integrations/elasticsearch -v              # hepsi (12)
 ```
-
-Canlı doğrulama da yapıldı: dolu key ile çalıştırılınca erken dönüp duplicate üretmedi.
 
 ## Bonus: langsmith pytest guard
 
@@ -136,3 +137,46 @@ Code review'da yakalanan ve canlı testte doğrulanan üç gerçek:
 ### 3. Erken dönüş yolu ölü anahtara kördür
 
 Early return, `.env`'deki değerin yalnızca *varlığını* görür, cluster'da *geçerli olduğunu* doğrulamaz — geçersiz key sessizce kullanılıp çalışma anında 401'e düşebilir. (Canlı testte tam olarak bu durum gözlendi.) Çözüm olarak erken dönüşte ucuz bir doğrulama çağrısı eklenmesi kararlaştırıld.
+
+---
+
+## Uygulama + canlı doğrulama raporu (2026-08-24, PR #29)
+
+Önceki bölümdeki üç karar **koda döküldü ve gerçek kümede uçtan uca doğrulandı**. Bu bölüm o uygulamanın ve test oturumunun kaydıdır.
+
+### Uygulanan değişiklikler
+
+1. **`_is_case_key_active(encoded)` — probe:** Saklanan encoded değer *kendisiyle* geçici bir client kurulup `security.authenticate()` çağrılır. `authenticate()` bilinçli seçimdir: başarılı yanıt için yalnızca geçerli kimlik yeterlidir, ekstra yetki gerektirmez → en ucuz, en az yetkili kontrol. Herhangi bir istisna ("hayır"a indirgenir; neden ayrımı yapılmaz çünkü arayan tarafın ihtiyacı evet/hayır'dır), `finally`'de geçici client kapanır.
+2. **Erken dönüş güncellendi:** `.env` değeri artık varlık için değil, **geçerlilik** için sınanır. Geçerliyse tek ağ çağrısıyla dönülür (`case_api_key_env_value_inactive` logu hiç görülmez); geçersizse uyarı loglanıp üretim akışına düşülür.
+3. **`_bootstrap_client()` — derived-key kısıtının çözümü:** Ana oturum API-key ile açılmışsa temizlik+üretim, kullanıcı kimliğiyle (`ELASTICSEARCH_USERNAME/PASSWORD`) kurulan **ayrı basic-auth client** üzerinden yapılır; ana client'a dokunulmaz ve geçici client iş bitince kapatılır. Kullanıcı bilgisi yoksa açık `RuntimeError` fırlatılır (sessiz bozulma yok).
+4. **Tip düzeltmesi:** `_build_client` içindeki `auth_kwargs` üç farklı sözlük şekli üretebildiğinden mypy strict altında `dict[str, Any]` olarak beyan edildi (statik çıkarım `dict[str, tuple[str, str]]`'e sabitlenip `**` açılımını 6 `arg-type` hatasıyla reddediyordu). Runtime davranışı değişmedi.
+
+### Canlı senaryo ve bulgular
+
+Gerçek küme üzerinde üç senaryo elle tetiklendi (script: key adlarını/geçerliliğini listeler, gizli değerleri asla yazdırmaz):
+
+| Senaryo | Müdahale | Beklenen | Gözlenen |
+|---|---|---|---|
+| 0 — erken dönüş | yok | probe GEÇERLİ, üretim yok | ✓ (iki ayrı koşuda teyit) |
+| 1 — öz-iyileşme | saklanan key'in kümedeki karşılığı elle invalidate edildi | uyarı + temizlik + yeni key + `.env` güncellemesi + probe GEÇERLİ | ✓ |
+| 2 — idempotency | yok (senaryo 1'den hemen sonra) | aynı id, sıfır üretim | ✓ |
+
+Senaryo 1'in kümede bıraktığı nihai durum: `siphai-case-writer` **aktif** (id `C1fbNKAB…`, `.env`'dekilerle birebir eşleşti — base64 decode ile id karşılaştırması yapıldı), eski key **GEÇERSİZ**.
+
+#### Sürpriz bulgu: saklanan key'in kimliği
+
+`.env`'deki çalışan değerin hangi key'e ait olduğu tahmin değil, **ölçümle** bulunmalı: encoded değer `base64(id:secret)` olduğundan id kısmı yerelde çözülebilir ve küme listesiyle eşleştirilebilir. Bu oturumda çalışan key'in `case-api` değil **`soc-case-key`** olduğu anlaşıldı; ilk kurulum dönemine ait `case-api` varsayımı yanlıştı. Ders: "hangi key depoda?" sorusu decode+eşleştirmeyle yanıtlanmalı, isim varsayımıyla değil.
+
+#### Key hijyeni gözlemi (düşük öncelikli backlog)
+
+Kümede yönetimsiz elle üretilmiş çok sayıda aktif key bulunduğu gözlendi (`Xera`, `sien`, `test`, `test-write-key`, `windows-key` ve UUID adlı Kibana anahtarları) ve iki ölü `case-api` kopyası duruyor. Kod bilinçli olarak **yalnızca kendi adını** (`siphai-case-writer`) yönetir; bu kısıt canlıda da teyit edildi. Öneri: envanter çıkarılıp gerekli anahtarlar role-descriptor ile yeniden üretilerek geri kalanlar invalidate edilmeli (ayrı, düşük öncelikli görev).
+
+### Statik analiz notu (regresyon vs. borç)
+
+- `service.py`'de ruff `BLE001` ×5 ve mypy ×4 bulgusu **HEAD'de zaten mevcut** baz borçtur; bu PR dokunmadı (kapsam disiplini).
+- PR'ın getirdiği tek statik regresyon `auth_kwargs` tipiydi; `dict[str, Any]` beyanıyla giderildi → mypy açısından sıfır regresyon.
+- pytest 40/40 (bu dosyadan 12). Ruff/mypy `cache.py` tarafı ise bu PR kapsamı dışında bırakıldı (ayrı sahiplik).
+
+### Operasyonel çıkarım
+
+Key kaybı/süresi dolması artık **olay değil**: uygulama yeniden başladığında akış probe'u "hayır" görür, insan müdahalesi olmadan yenisini üretip kalıcı hale getirir. Kalan tek manuel sorumluluk, yukarıdaki hijyen envanteridir.
