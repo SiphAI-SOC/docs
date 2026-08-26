@@ -8,12 +8,12 @@
 |---|---|
 | `tests/core/interfaces/test_case_provider.py` | **27** |
 | `tests/core/test_elasticsearch_service.py` | 10 |
-| `tests/integrations/elasticsearch/test_service_api_key.py` | 12 |
-| **Toplam suite** | **49** |
+| `tests/integrations/elasticsearch/test_service_api_key.py` | 5 |
+| **Toplam suite** | **42** |
 
 ```bash
 uv run pytest tests/core/interfaces/test_case_provider.py -v   # sadece bu dosya
-uv run pytest -q                                               # tümü (49)
+uv run pytest -q                                               # tümü (42)
 ```
 
 Pytest uyumu: sınıf gruplaması `Test*` (constructor'suz), metot/dosya adları `test_*`, `asyncio_mode = "auto"` sayesinde async testler dekoratörsüz, plain `assert`. `pyproject.toml`'daki `testpaths = ["tests"]` guard'ı scripts altını toplamaya dahil etmez.
@@ -47,9 +47,9 @@ Neden önemli: bu alan **ilk müdahale zamanıdır** (MTTA/SLA metriği). Case r
 
 ### 3. `client` property — en az yetkili ayrı oturum
 
-- `ELASTICSEARCH_CASE_API_KEY` doluysa: `_build_client(case_api_key)` ile **ayrı client kurulur ve cache'lenir** (ikinci erişim yeniden kurmaz).
-- Key yok ya da **boş string** ise (`.env` tuzağı): ana cliente sessiz fallback.
-- `close()`: yalnızca ayrı client'ı kapatır, paylaşılan ana cliente dokunmaz; hiç kurulmadan çağrılırsa güvenli no-op.
+- `ELASTICSEARCH_CASE_USERNAME` + `ELASTICSEARCH_CASE_PASSWORD` tanımlıysa: `_build_client(basic_auth=(...))` ile **ayrı client kurulur**.
+- Credentials tanımlı değilse: ana cliente sessiz fallback.
+- `close()`: named user yaklaşımında güvenli no-op (ayrı client kapattığımız bir şey yok).
 
 ### 4. Diğer kapsananlar
 
