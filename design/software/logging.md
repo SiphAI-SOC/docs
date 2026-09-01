@@ -13,7 +13,7 @@ hem geliştirici hem de izleme sistemleri tek formatı tüketir.
 - **Merkezi seviye yönetimi:** log seviyesi tek yerden (`Settings.log_level`) ayarlanır;
   seviyeden düşük çağrılar üretilmeden elenir.
 
-## Yapılandırma (`src/core/logging.py`)
+## Yapılandırma (`src/core/logging_config.py`)
 
 `setup_logging(settings)` fonksiyonu aplikasyon/entry point başlangıcında **bir kez**
 çağrılır. Sonrasında her yerde `structlog.get_logger()` tek şemayı kullanır —
@@ -58,7 +58,7 @@ düşük çağrıları event dict oluşmadan eler.
 
 ```python
 from src.core.config.settings import get_settings
-from src.core.logging import setup_logging
+from src.core.logging_config import setup_logging
 import structlog
 
 setup_logging(get_settings())          # entry point başında bir kez
