@@ -78,3 +78,23 @@ uv run python -c "from mcp.server import MCPServer; import inspect; print(inspec
 uv run python -c "from mcp.server import MCPServer; import inspect; print(inspect.signature(MCPServer.run))"
 uv run python -c "from mcp.server.context import Context; import inspect; print(inspect.signature(Context))"
 ```
+
+---
+
+## Hata Yönetimi (#16) — bulgular & karar
+
+> **Bulgularımız:** Global middleware **asıl hata yolu DEĞİL**, beklenmeyen hatalar için son çaredir.
+
+### Neden try/except'i kaldırmıyoruz
+- Tool'ların çoğu anlamlı durumlar döner: enrichment **kısmi sonuç**, "alert bulunamadı" = **normal** sonuç (hata değil). Global catch-all bunları `isError`'a çevirip anlamsal bilgiyi siler.
+- **Retry / partial-success** mantığı tool-specific; global handler bilemez.
+- Global blanket, bug'ı maskeleyebilir (gerçek neden gizlenir).
+
+### Product projesi için net karar
+| Katman | Ne yapar | Durum |
+|---|---|---|
+| **Per-tool try/except** | Beklenen/domain hatalar + kısmi sonuç | ✅ Kalır (zorunlu) |
+| **Global middleware** | Beklenmeyen hatalar → tutarlı structured error | ✅ İyi safety-net (son çare) |
+| **`to_tool_error`** | İkisinin de kullandığı primitive | ✅ |
+
+**Sonuç:** Global middleware, try/except'i **kaldırmak için değil**, **beklenmeyenleri** yakalamak için. Ekip domain hataları için try/except yazmaya devam edecek; global sadece beklenmeyenleri emniyete alır. İkisi birleşince hem anlamlı kısmi sonuçlar korunur hem tutarlılık sağlanır.
