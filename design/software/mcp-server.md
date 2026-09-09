@@ -98,3 +98,17 @@ uv run python -c "from mcp.server.context import Context; import inspect; print(
 | **`to_tool_error`** | İkisinin de kullandığı primitive | ✅ |
 
 **Sonuç:** Global middleware, try/except'i **kaldırmak için değil**, **beklenmeyenleri** yakalamak için. Ekip domain hataları için try/except yazmaya devam edecek; global sadece beklenmeyenleri emniyete alır. İkisi birleşince hem anlamlı kısmi sonuçlar korunur hem tutarlılık sağlanır.
+
+---
+
+## Transport & Auth (token_verifier) — not
+
+> **Karar / notlar:** `token_verifier` acil değil, iskelet çalışıyor. İleride MCP server
+> elastic bulunan sunucuda olacak; oraya **http** ile istek atılacak → o zaman auth zorunlu.
+
+- **Şimdilik:** `MCP_TRANSPORT=stdio` (yerel) → `token_verifier`/`BearerAuth` gerekmez
+  (client yerel süreç, OS/kullanıcı kontrol ediyor).
+- **Üretim:** MCP server, elastic'in bulunduğu sunucuda → client'lar **http** ile istek atacak.
+  - `token_verifier` + `BearerAuth` **zorunlu** (hassas SOC verisine yetkisiz erişimi engeller).
+  - `Api key` (örn. `MCP_API_KEY`, `.env`'ten) ile doğrulama.
+- **Plan:** iskelet/stdio çalıştıktan sonra, http'e geçince güvenlik katmanını ekle.
