@@ -1,5 +1,5 @@
 ---
-title: installing-atomic
+title: Installing Atomic
 ---
 
 # Installing Atomic Red Team

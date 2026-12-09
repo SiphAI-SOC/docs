@@ -7,7 +7,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'SipHAI SOC Docs',
-      description: 'Documentation for siphai-core and siphai-mcp',
+      description: 'Documentation of SiphAI',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/SiphAI-SOC' },
       ],
@@ -20,20 +20,16 @@ export default defineConfig({
           ],
         },
         {
-          label: 'siphai-core',
+          label: 'Core',
           items: [{ autogenerate: { directory: 'core' } }],
         },
         {
-          label: 'siphai-mcp',
+          label: 'MCP',
           items: [{ autogenerate: { directory: 'mcp' } }],
         },
         {
           label: 'Design',
           items: [{ autogenerate: { directory: 'design' } }],
-        },
-        {
-          label: 'Training',
-          items: [{ autogenerate: { directory: 'training' } }],
         },
       ],
     }),

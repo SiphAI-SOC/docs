@@ -1,5 +1,5 @@
 ---
-title: response-codes
+title: Response Codes
 ---
 
 | Code               | Meaning                    |
