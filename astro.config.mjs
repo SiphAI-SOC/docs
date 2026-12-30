@@ -17,6 +17,7 @@ export default defineConfig({
           items: [
             { label: 'Introduction', slug: 'index' },
             { label: 'Architecture', slug: 'architecture' },
+            { label: 'Homebrew Installation', slug: 'homebrew' },
           ],
         },
         {

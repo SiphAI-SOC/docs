@@ -6,6 +6,10 @@ title: Installing Atomic
 
 This guide documents how to set up [Atomic Red Team](https://atomicredteam.io/) — specifically the **Invoke-AtomicRedTeam** execution framework — on a development server. Atomic Red Team provides a library of security tests mapped to the MITRE ATT&CK framework, and Invoke-AtomicRedTeam is the PowerShell execution framework that runs those tests.
 
+:::tip
+The `atomic-installer` CLI automates this user-local PowerShell and Atomic Red Team setup and can be installed via [Homebrew](/docs/homebrew/).
+:::
+
 ## Overview
 
 The execution framework is **cross-platform** and runs on Windows, Linux, and macOS. It is built on PowerShell, so PowerShell (or PowerShell Core) must be installed first. The **minimum supported PowerShell version is 5.0**.
